@@ -451,7 +451,11 @@ function newStep(p, t, s, note) {
 
 // ==================== Rutnätet ====================
 function stepLabel(t, st) {
-  if (t === 3) return DRUM_SHORT[clamp(st.note - 36, 0, 15)];
+  if (t === 3) {
+    // Ett brusinstrument med makro: noten är brusets grundton 0-15, inte en trumma
+    const ins = (st.lock[0] !== 255 ? st.lock[0] : param(S.cur, 3, 0)) >> 3;
+    return instHasMacro(bankIdx(3, ins)) ? "N" + clamp(st.note - 36, 0, 15) : DRUM_SHORT[clamp(st.note - 36, 0, 15)];
+  }
   if (t === 4) {
     const smp = (st.lock[0] !== 255 ? st.lock[0] : param(S.cur, 4, 0)) >> 3;
     return slotName(smp).slice(0, 6);
@@ -1228,7 +1232,7 @@ function builtinSlot(i) {
 }
 
 // ==================== NSF: lyssna, DPCM och låt till mönster ====================
-const N = { bytes: null, info: null, song: 1, playing: false, frames: 0, fps: 60.0988, mute: 0, samples: [], scanning: false, conv: { start: 0, period: 0, phase: 0, steps: 32, count: 1, target: 0, useDpcm: true, slot: 0 } };
+const N = { bytes: null, info: null, song: 1, playing: false, frames: 0, fps: 60.0988, mute: 0, samples: [], scanning: false, conv: { start: 0, period: 0, phase: 0, steps: 32, count: 1, target: 0, useDpcm: true, slot: 0, sounds: true } };
 const CHIP_NAMES = ["VRC6", "VRC7", "FDS", "MMC5", "N163", "Sunsoft 5B"];
 const fmtTime = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const cstr = (b, o) => { let e = o; while (e < o + 32 && b[e]) e++; return new TextDecoder("latin1").decode(b.subarray(o, e)); };
@@ -1388,6 +1392,255 @@ function assignSamples(L, ev, from, to, c) {
   order.slice(0, 16 - c.slot).forEach((id, k) => { slotOf[id] = c.slot + k; if (L.samples[id]) sampleToSlot(L.samples[id], id, c.slot + k); });
   return slotOf;
 }
+// ---------- Ljud per ton ----------
+// Varje ton spelas in frame för frame (volym, tonhöjd, pulsbredd, brusets ton) fram till nästa ton på
+// kanalen. Kurvorna blir instrumentmakron: högst 16 per kanaltyp (pulserna delar), valda så att så
+// många frames som möjligt låter som originalet. Varje steg låser sitt instrument och sin volym.
+const MAC_LEN = 64;
+function captureSounds(L, ev, base, period, totalSteps, tempo) {
+  const g = (f, k) => L.log[f * 16 + k];
+  const fpsBox = N.fps * 15 / tempo, r = period / fpsBox;
+  const gateF = Math.max(1, Math.floor(fpsBox * 2 / 3));
+  const timer = (f, ch) => ch < 2 ? g(f, ch * 3) | ((g(f, ch * 3 + 1) & 7) << 8) : g(f, 6) | ((g(f, 7) & 7) << 8);
+  const volAt = (f, ch) => {
+    if (f < 0 || f >= L.n) return 0;
+    if (ch < 2) return timer(f, ch) >= 8 ? g(f, ch * 3 + 2) : 0;
+    if (ch === 2) return (g(f, 7) & 8) && timer(f, 2) >= 2 ? 15 : 0;
+    return g(f, 9);
+  };
+  const pitchAt = (f, ch) => ch < 2 ? PULSE_NOTE(timer(f, ch)) : ch === 2 ? TRI_NOTE(timer(f, 2)) : g(f, 8) & 15;
+  const dutyAt = (f, ch) => ch < 2 ? (g(f, ch * 3 + 1) >> 3) & 3 : ch === 3 ? (g(f, 8) >> 4) & 1 : 0;
+  const frameOf = (f, j) => Math.min(L.n - 1, f + Math.round(j * r));
+  // lead = frames från stegets början till tonens start (tonen kommer efter rutnätet, som i trioler)
+  const capture = (ch, k, f, D, forced, lead = 0) => {
+    const vol = [], raw = [], duty = [];
+    let lastAud = -1, peak = 0;
+    for (let j = 0; j < D; j++) {
+      const o = frameOf(f, j), v = volAt(o, ch);
+      vol.push(v); raw.push(v > 0 ? pitchAt(o, ch) : null); duty.push(v > 0 ? dutyAt(o, ch) : null);
+      if (v > 0) lastAud = j;
+      if (j >= lead && v > peak) peak = v;
+    }
+    if (peak <= 0) return null;
+    let bp = forced;
+    if (bp == null) {
+      if (ch === 3) bp = raw.find((x, j) => j >= lead && x != null);
+      else {
+        // Grundtonen är den ton som låter mest i början (vibrato och glid runt den blir makro)
+        const cnt = new Map();
+        for (let j = lead; j < Math.min(D, lead + 32); j++) if (raw[j] != null) { const key = Math.round(raw[j] * 64); cnt.set(key, (cnt.get(key) || 0) + 1); }
+        let bk = null, bn = 0;
+        for (const [key, n] of cnt) if (n > bn) { bn = n; bk = key; }
+        bp = bk / 64;
+      }
+    }
+    const note = ch === 3 ? 36 + bp : clamp(Math.round(bp), 12, 120);
+    const ref = ch === 3 ? bp : note === Math.round(bp) ? bp : note;
+    let lp = raw.find(x => x != null), ld = duty.find(x => x != null);
+    const pit = [], du = [];
+    for (let j = 0; j < D; j++) {
+      if (raw[j] != null) { lp = raw[j]; ld = duty[j]; }
+      pit.push(ch === 3 ? lp - ref : Math.round((lp - ref) * 8));
+      du.push(ld);
+    }
+    return { ch, k, note, D, vol, pit, duty: du, peak, lastAud, base: bp, lead };
+  };
+  const hits = [[], [], [], []];
+  for (let ch = 0; ch < 4; ch++) {
+    const on = [];
+    for (const [f, cc] of ev) if (cc === ch) {
+      let k = Math.round((f - base) / period);
+      // Kommer tonen strax före steget och är kanalen tyst innan dess? Lägg den på steget före,
+      // med tystnad först, så att den inte låter sent (andra och tredje tonen i en triol)
+      if (f - (base + k * period) < -Math.max(1.5, 0.2 * period) && k >= 1 && (!on.length || on[on.length - 1].k < k - 1)) {
+        let quiet = true;
+        for (let o = Math.round(base + (k - 1) * period); o < f && quiet; o++) if (volAt(o, ch)) quiet = false;
+        if (quiet) k--;
+      }
+      if (k >= 0 && k < totalSteps && (!on.length || on[on.length - 1].k < k)) on.push({ k, f });
+    }
+    for (let i = 0; i < on.length; i++) {
+      let { k, f } = on[i], forced = null;
+      const lead = Math.round(f - (base + k * period));
+      const kEnd = i + 1 < on.length ? on[i + 1].k : totalSteps;
+      while (k < kEnd) {
+        const D = Math.max(1, Math.round((kEnd - k) * fpsBox));
+        const m = Math.max(1, Math.floor((MAC_LEN - 2) / fpsBox)), span = Math.round(m * fpsBox);
+        if (D >= MAC_LEN - 1 && k + m < kEnd) {
+          // Låter originalet längre än ett makro räcker: ett nytt slag på samma ton fortsätter den
+          let still = false;
+          for (let j = span; j < D && !still; j++) if (volAt(frameOf(f, j), ch)) still = true;
+          if (still) {
+            const h = capture(ch, k, f, span, forced);
+            if (h) { h.cont = forced != null; hits[ch].push(h); forced = h.base; }
+            f = frameOf(f, span); k += m;
+            continue;
+          }
+        }
+        let h = capture(ch, k, f, Math.min(D, MAC_LEN + 8), forced);
+        if (h && forced == null && lead >= 1) {
+          // Tonen kommer några frames efter steget: målet räknas från steget, och instrumentet kan
+          // antingen börja med tystnad, ta med föregående tons svans, eller spela tonen direkt.
+          const g2 = capture(ch, k, f - lead, Math.min(D, MAC_LEN + 8), h.base, lead);
+          if (g2) { g2.note = h.note; g2.alt = h; h = g2; }
+        }
+        if (h) { h.cont = forced != null; hits[ch].push(h); }
+        break;
+      }
+    }
+  }
+  return { hits, gateF };
+}
+// Instrument (makron) från en inspelad ton, med volymen skalad till 15 (stegets Level ger den riktiga)
+function instrFromHit(h) {
+  const n = Math.min(MAC_LEN, h.lastAud + 2);   // ett extra värde: motorn tystar på sista värdet när tonen släppts
+  const at = (a, j) => a[Math.min(j, a.length - 1)];
+  const vol = [], pit = [], duty = [];
+  for (let j = 0; j < n; j++) {
+    const v = at(h.vol, j);
+    vol.push(h.ch === 2 ? (v ? 15 : 0) : v ? clamp(Math.round(v * 15 / h.peak), 1, 15) : 0);
+    pit.push(at(h.pit, j)); duty.push(at(h.duty, j));
+  }
+  const trim = a => { let e = a.length; while (e > 1 && a[e - 1] === a[e - 2]) e--; return a.slice(0, e); };
+  const p = trim(pit), d = trim(duty);
+  return { vol, pit: p.length === 1 && p[0] === 0 ? [] : p, duty: h.ch === 2 || (h.ch === 3 && d.length === 1 && d[0] === 0) ? [] : d };
+}
+const pulseLevel = P => Math.round(P * 127 / 15);
+const noiseLevel = P => Math.floor(P * 127 / 15);
+// Hur många frames som inte låter som originalet när instrument I spelar tonen h
+function simCost(I, h, gateF) {
+  const kind = h.ch < 2 ? 0 : h.ch, P = h.peak, lv = kind === 3 ? noiseLevel(P) : 0;
+  const vl = I.vol.length, pl = I.pit.length, dl = I.duty.length;
+  let cost = 0, dead = false;
+  for (let j = 0; j < h.D; j++) {
+    let ov = 0;
+    if (!dead) {
+      const rel = j >= gateF;
+      if (!(rel && j >= vl - 1)) {
+        const mv = I.vol[j < vl ? j : vl - 1];
+        if (mv > 0) ov = kind === 2 ? 15 : kind === 3 ? Math.min(15, Math.ceil(mv * lv / 127 - 1e-9)) : Math.max(1, ((mv * P + 7) / 15) | 0);
+      }
+      if (rel && ov === 0) dead = true;
+    }
+    const tv = h.vol[j];
+    if (!tv && !ov) continue;
+    let ok = (tv > 0) === (ov > 0) && Math.abs(tv - ov) <= 1;
+    if (ok && tv > 0) {
+      const op = pl ? I.pit[j < pl ? j : pl - 1] : 0, od = dl ? I.duty[j < dl ? j : dl - 1] : 0;
+      ok = kind === 3 ? op === h.pit[j] && od === h.duty[j] : Math.abs(op - h.pit[j]) <= 2 && (kind === 2 || od === h.duty[j]);
+    }
+    cost += ok ? Math.abs(tv - ov) * 0.05 : 1;
+  }
+  return cost;
+}
+// Väljer högst budget instrument för tonerna (girigt, sedan byten som sänker felet) och sätter h.inst
+function pickInstruments(hits, gateF, budget) {
+  if (!hits.length) return [];
+  const uniq = new Map();
+  for (const h of hits) {
+    const key = h.vol.join() + "|" + h.pit.join() + "|" + h.duty.join() + "|" + h.D + "|" + h.lead + "|" + h.peak;
+    let u = uniq.get(key);
+    if (!u) uniq.set(key, u = { h, w: 0, members: [] });
+    u.w++; u.members.push(h);
+  }
+  const U = [...uniq.values()];
+  const cands = new Map();
+  const addCand = (I, w) => { const key = I.vol.join() + "|" + I.pit.join() + "|" + I.duty.join(); const c = cands.get(key); if (c) c.w += w; else cands.set(key, { I, w }); };
+  for (const u of U) {
+    const h = u.h;
+    addCand(instrFromHit(h), u.w);
+    if (h.lead) {
+      // Tystnad i stället för föregående tons svans, och tonen spelad direkt på steget
+      const z = Object.assign({}, h, { vol: h.vol.map((v, j) => j < h.lead ? 0 : v), pit: h.pit.map((x, j) => h.pit[Math.max(j, h.lead)]), duty: h.duty.map((x, j) => h.duty[Math.max(j, h.lead)]) });
+      addCand(instrFromHit(z), u.w);
+      if (h.alt) addCand(instrFromHit(h.alt), u.w);
+    }
+  }
+  // Väldigt många olika toner: pröva bara de vanligaste kurvorna, så att det går fort
+  const C = [...cands.values()].sort((a, b) => b.w - a.w).slice(0, Math.max(64, Math.floor(3e6 / U.length))).map(c => c.I);
+  const cost = U.map(u => Float32Array.from(C, I => simCost(I, u.h, gateF)));
+  const total = set => { let s = 0; for (let u = 0; u < U.length; u++) { let b = U[u].h.D + 1; for (const c of set) if (cost[u][c] < b) b = cost[u][c]; s += b * U[u].w; } return s; };
+  const chosen = [], best = U.map(u => u.h.D + 1);
+  while (chosen.length < Math.min(budget, C.length)) {
+    let bi = -1, bg = 0;
+    for (let c = 0; c < C.length; c++) {
+      if (chosen.includes(c)) continue;
+      let gain = 0;
+      for (let u = 0; u < U.length; u++) { const d = best[u] - cost[u][c]; if (d > 0) gain += d * U[u].w; }
+      if (gain > bg) { bg = gain; bi = c; }
+    }
+    if (bi < 0) break;
+    chosen.push(bi);
+    for (let u = 0; u < U.length; u++) if (cost[u][bi] < best[u]) best[u] = cost[u][bi];
+  }
+  // Byt ut ett valt instrument mot ett annat om det minskar felet
+  if (C.length > chosen.length && C.length * U.length * chosen.length < 4e7) {
+    let cur = total(chosen);
+    for (let pass = 0; pass < 2; pass++) {
+      let improved = false;
+      for (let q = 0; q < chosen.length; q++) {
+        const others = chosen.filter((_, i) => i !== q);
+        const rest = U.map((u, ui) => { let b = u.h.D + 1; for (const c of others) if (cost[ui][c] < b) b = cost[ui][c]; return b; });
+        let bc = chosen[q], bt = cur;
+        for (let c = 0; c < C.length; c++) {
+          if (chosen.includes(c)) continue;
+          let t = 0;
+          for (let u = 0; u < U.length; u++) t += Math.min(rest[u], cost[u][c]) * U[u].w;
+          if (t < bt - 1e-6) { bt = t; bc = c; }
+        }
+        if (bc !== chosen[q]) { chosen[q] = bc; cur = bt; improved = true; }
+      }
+      if (!improved) break;
+    }
+  }
+  // Mest använda först
+  const use = new Array(chosen.length).fill(0);
+  const pick = U.map((u, ui) => { let bq = 0; for (let q = 1; q < chosen.length; q++) if (cost[ui][chosen[q]] < cost[ui][chosen[bq]]) bq = q; use[bq] += u.w; return bq; });
+  const order = chosen.map((_, q) => q).sort((a, b) => use[b] - use[a]), rank = [];
+  order.forEach((q, i) => rank[q] = i);
+  U.forEach((u, ui) => { for (const h of u.members) h.inst = rank[pick[ui]]; });
+  return order.map(q => C[chosen[q]]);
+}
+// Skriver låtens instrument till banken: puls 1-16, triangel 1-16, brus 1-16
+function writeSongInstruments(sets, label) {
+  if (!N.bankBackup) N.bankBackup = bankBytesRaw();
+  const NONE = 255;
+  sets.forEach((list, kind) => list.forEach((I, i) => {
+    const bi = kind * 16 + i, b = instBase(bi), m = mem();
+    m.fill(0, b, b + INS);
+    m[b] = kind;   // 0 puls, 1 triangel, 2 brus
+    if (kind === 2) m.set([64, 0, 64], b + 4);
+    else m.set([127, (I.duty.length ? I.duty[0] : 2) * 32 + 16, 0, 0, 0, 64], b + 4);
+    setInstName(bi, (label + " " + "PTN"[kind] + (i + 1)).slice(0, 11));
+    const seq = (v, loop = NONE) => ({ len: v.length, loop, release: NONE, v });
+    for (let s = 0; s < 4; s++) seqSet(bi, s, seq([]));
+    seqSet(bi, 0, seq(I.vol));
+    if (kind === 2) { if (I.pit.length) seqSet(bi, 1, seq(I.pit)); }
+    else if (I.pit.length) {
+      if (I.pit.some(x => Math.abs(x) > 127)) {
+        const arp = I.pit.map(x => Math.round(x / 8));
+        seqSet(bi, 1, seq(arp)); seqSet(bi, 2, seq(I.pit.map((x, j) => x - arp[j] * 8)));
+      } else seqSet(bi, 2, seq(I.pit));
+    }
+    if (I.duty.length) seqSet(bi, 3, seq(I.duty));
+    bankChanged(bi);
+  }));
+}
+// Fångar ljuden och lägger instrument, nivå och not på stegen (puls, triangel och brus)
+function applySounds(L, ev, base, period, totalSteps, tempo, steps) {
+  const { hits, gateF } = captureSounds(L, ev, base, period, totalSteps, tempo);
+  const sets = [pickInstruments(hits[0].concat(hits[1]), gateF, 16), pickInstruments(hits[2], gateF, 16), pickInstruments(hits[3], gateF, 16)];
+  writeSongInstruments(sets, "S" + N.song);
+  for (let ch = 0; ch < 4; ch++) {
+    for (let k = 0; k < totalSteps; k++) if (steps[k][ch]) steps[k][ch] = null;
+    for (const h of hits[ch]) {
+      if (h.inst == null) continue;
+      steps[h.k][ch] = { note: h.note, lock0: h.inst * 8 + 4, level: ch === 2 ? null : ch === 3 ? noiseLevel(h.peak) : pulseLevel(h.peak), sound: true };
+    }
+  }
+  return sets.map(s => s.length);
+}
+
 // Skriver steg from..from+len in i mönster p, med låtens tempo och ljud
 function fillPattern(p, steps, from, len, tempo, period, stats, c, slotOf) {
   const m = mem();
@@ -1399,6 +1652,26 @@ function fillPattern(p, steps, from, len, tempo, period, stats, c, slotOf) {
     if (!e) continue;
     newStep(p, ch, k, e.note);
     if (e.lock0 !== 255) setLock(p, ch, k, 0, e.lock0);
+    if (e.level != null) setLock(p, ch, k, K.LEVEL, e.level);
+  }
+  if (c.sounds) {
+    // Ljuden sitter i instrumenten och stegens lås; spåren får rena grundvärden
+    for (let ch = 0; ch < 4; ch++) {
+      const P = (k, v) => { m[trBase(p, ch) + OFF_PARAM + k] = v; };
+      // Mönsterbytet laddar spårets värden mitt i en ton som ringer över gränsen: ge spåret
+      // den tonens instrument och nivå, annars det första stegets
+      let e = null;
+      for (let k = from - 1; k >= 0 && !e; k--) if (steps[k] && steps[k][ch]) e = steps[k][ch];
+      for (let k = 0; k < len && from + k < steps.length && !e; k++) if (steps[from + k][ch]) e = steps[from + k][ch];
+      if (e) P(K.INSTRUMENT, e.lock0);
+      P(K.LENGTH, ch === 3 ? 64 : 127); P(K.ARP, 0); P(K.VIBRATO, 0); P(K.ECHO, 0); P(K.LEVEL, e && e.level != null ? e.level : 127); P(K.SWEEP, 64); P(K.PITCH, 64);
+      if (ch === 3) P(K.TIMBRE, 0);
+      if (ch < 2) P(11, 0);
+    }
+    if (c.useDpcm && Object.keys(slotOf).length) mem()[trBase(p, 4) + OFF_PARAM + 0] = c.slot * 8 + 4;
+    pushPatternLive(p);
+    changed(p, false);
+    return;
   }
   const median = a => a.length ? a.slice().sort((x, y) => x - y)[a.length >> 1] : null;
   for (let ch = 0; ch < 3; ch++) {
@@ -1427,6 +1700,7 @@ function convertNsf() {
   const slotOf = assignSamples(L, ev, base - period / 2, base + totalSteps * period, c);
   const { steps, stats } = collectSteps(L, ev, base, period, totalSteps, c.useDpcm, slotOf);
   const tempo = clamp(Math.round(900 / period), 60, 200);
+  if (c.sounds) N.soundCount = applySounds(L, ev, base, period, totalSteps, tempo, steps);
   for (let pi = 0; pi < c.count; pi++) fillPattern((c.target + pi) % 16, steps, pi * c.steps, c.steps, tempo, period, stats, c, slotOf);
   if (c.count > 1) { S.chain = Array.from({ length: c.count }, (_, i) => (c.target + i) % 16); saveLater(); }
   selectPattern(c.target);
@@ -1479,6 +1753,7 @@ function convertWholeSong() {
   const slotOf = assignSamples(L, ev, 0, song.end, c);
   const { steps, stats } = collectSteps(L, ev, base, period, totalSteps, c.useDpcm, slotOf);
   const tempo = clamp(Math.round(900 / period), 60, 200);
+  if (c.sounds) N.soundCount = applySounds(L, ev, base, period, totalSteps, tempo, steps);
   const avail = 16 - c.target;
   // Dela upp i block och återanvänd block som är likadana. Först bara exakt lika block;
   // får låten inte plats tillåts små skillnader (slumpade steg, tonsvansar) en bit i taget.
@@ -1488,7 +1763,7 @@ function convertWholeSong() {
       const x = steps[a0 + k][ch], y = steps[b0 + k][ch];
       if (!x && !y) continue;
       used++;
-      if (!x || !y || x.note !== y.note || x.lock0 !== y.lock0) diff++;
+      if (!x || !y || x.note !== y.note || x.lock0 !== y.lock0 || x.level !== y.level) diff++;
     }
     return used ? 1 - diff / used : 1;
   };
@@ -1530,7 +1805,7 @@ function convertWholeSong() {
   selectPattern(c.target);
   const secs = song.end / N.fps, used = Object.keys(patOf).length;
   const info = "Song " + fmtTime(secs) + (song.loop ? " (loops at " + fmtTime(song.loop.start / N.fps) + ")" : "") + " · " + tempo + " BPM · " +
-    chosen.segLen + "-step patterns · " + used + " patterns, chain of " + S.chain.length + (chosen.thr < 1 ? " · near-repeats share a pattern" : "") + (cut ? " · only the first " + fmtTime(S.chain.length * chosen.segLen * period / N.fps) + " fits" : "");
+    chosen.segLen + "-step patterns · " + used + " patterns, chain of " + S.chain.length + (c.sounds && N.soundCount ? " · instruments: " + N.soundCount[0] + " pulse, " + N.soundCount[1] + " triangle, " + N.soundCount[2] + " noise" : "") + (chosen.thr < 1 ? " · near-repeats share a pattern" : "") + (cut ? " · only the first " + fmtTime(S.chain.length * chosen.segLen * period / N.fps) + " fits" : "");
   N.wholeInfo = info;
   toast(cut ? "The song is too long: the start went in" : "Whole song in " + used + " patterns");
   return info;
@@ -1588,13 +1863,21 @@ function renderNsfTab() {
   const useD = el("input", { type: "checkbox", checked: c.useDpcm }); useD.onchange = () => { c.useDpcm = useD.checked; };
   const slotSel = el("select", {}, ...Array.from({ length: 16 }, (_, k) => el("option", { value: k, selected: k === c.slot }, "from slot " + (k + 1))));
   slotSel.onchange = () => { c.slot = +slotSel.value; };
+  const sndBox = el("input", { type: "checkbox", checked: c.sounds }); sndBox.onchange = () => { c.sounds = sndBox.checked; };
   const gridInfo = el("span", { class: "small" }, c.period ? c.period + " frames per step ≈ " + Math.round(900 / c.period) + " BPM" : "found automatically");
   tab.append(el("div", { class: "card" }, el("h3", {}, "Song " + N.song + " to patterns"),
     el("div", { class: "row" }, el("label", {}, "Into"), tgt),
     el("label", { class: "row", style: "color:var(--text)" }, useD, "Put its DPCM samples in slots", slotSel),
+    el("label", { class: "row", style: "color:var(--text)" }, sndBox, "Copy its sounds into the instruments"),
     el("div", { class: "row" }, el("button", { class: "primary", onclick: () => { convertWholeSong(); renderNsfTab(); }, title: "Finds where the song loops, splits it into patterns and reuses patterns for repeated parts" }, "Whole song")),
     N.wholeInfo ? el("div", { class: "small", style: "color:var(--text)" }, N.wholeInfo) : null,
     el("div", { class: "hint" }, "Whole song fills patterns from the one under Into and builds the chain; parts that repeat share a pattern. The chain starts over from the top, intro included."),
+    el("div", { class: "hint" }, "Copying the sounds records each note's volume, pitch and duty frame by frame and turns them into instrument macros: up to 16 for the pulses, 16 for the triangle and 16 for the noise. They replace those instruments in the bank (effects stay), so patterns from an earlier song change sound. On the box, send them with ⇧ Instruments + SFX in the Box tab."),
+    N.bankBackup ? el("div", { class: "row" }, el("button", { onclick: () => {
+      mem().set(N.bankBackup, G.gb_bank()); N.bankBackup = null;
+      for (let i = 0; i < 48; i++) bankChanged(i);
+      toast("Your instruments are back"); renderNsfTab();
+    } }, "Restore my instruments")) : null,
     el("h3", { style: "margin-top:8px" }, "Or just a part"),
     el("div", { class: "row" }, el("label", {}, "Start at"), num(c.start, 0, 600, 0.5, v => { c.start = Math.max(0, v); c.period = 0; renderNsfTab(); }), el("label", {}, "seconds")),
     el("div", { class: "row" }, el("label", {}, "Frames per step"), num(c.period || "", 3, 24, 0.25, v => { c.period = v > 0 ? v : 0; renderNsfTab(); }), gridInfo),
