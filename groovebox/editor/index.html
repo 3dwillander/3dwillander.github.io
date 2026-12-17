@@ -163,7 +163,7 @@
       <span class="seg" id="pages"></span>
       <button id="followBtn" class="on" title="Show the page that plays">Follow</button>
       <span class="grow"></span>
-      <span class="hint">Click: add or select · click again: remove · right-click: remove · arrows: move · Del: clear</span>
+      <span class="hint">Click: add or select · again: remove · Shift-click or drag: several · Ctrl+A/C/V · Alt+arrows: move</span>
     </div>
     <div class="lanes" id="lanes"></div>
 
@@ -282,7 +282,7 @@ const patBytes = p => mem().slice(patBase(p), patBase(p) + PS);
 
 // ==================== Tillstånd ====================
 const S = {
-  cur: 0, track: 0, page: 0, sel: -1, follow: true, octave: 0, rec: false, target: "browser", filter: 1,
+  cur: 0, track: 0, page: 0, sel: -1, selSet: new Set(), clip: null, follow: true, octave: 0, rec: false, target: "browser", filter: 1,
   lastNote: [72, 67, 45, 36, 51], playing: false, playCur: 0, queued: -1, pos: [0, 0, 0, 0, 0], sub: 0,
   settings: null, chain: [], dpcm: [], patches: [], live: false, tab: "step",
   box: { connected: false, info: null, status: null },
@@ -484,8 +484,9 @@ function renderGrid() {
           if (st.ratchet > 1) c.append(el("span", { class: "tag tr" }, "×" + st.ratchet));
           else if (t === 4) c.append(el("span", { class: "tag tr" }, "r" + clamp(st.note - 36, 0, 15)));
         }
-        if (t === S.track && s === S.sel) c.classList.add("sel");
+        if (t === S.track && S.selSet.has(s)) c.classList.add("sel");
         c.addEventListener("pointerdown", e => cellDown(e, t, s));
+        c.addEventListener("pointerenter", e => cellEnter(e, t, s));
         c.addEventListener("contextmenu", e => { e.preventDefault(); removeStep(t, s); });
       }
       lane.append(c);
@@ -496,32 +497,101 @@ function renderGrid() {
   updatePlayhead();
 }
 
+// Markering: S.sel är steget du klickade senast, S.selSet alla markerade steg på det valda spåret.
+function setSel(s) { S.sel = s; S.selSet = new Set(s >= 0 ? [s] : []); }
+function selectedSteps() {
+  const t = S.track, len = trackLen(S.cur, t);
+  return [...S.selSet].filter(s => s < len && stepGet(S.cur, t, s).on).sort((a, b) => a - b);
+}
+
+let drag = null;
 function cellDown(e, t, s) {
   if (e.button !== 0) return;
   const st = stepGet(S.cur, t, s);
+  // Shift-klick: lägg till eller ta bort ur markeringen
+  if (e.shiftKey) {
+    if (S.track !== t) { S.track = t; S.selSet = new Set(); }
+    if (!st.on) { newStep(S.cur, t, s, S.lastNote[t]); changed(S.cur, false); S.selSet.add(s); }
+    else if (S.selSet.has(s) && S.selSet.size > 1) S.selSet.delete(s);
+    else S.selSet.add(s);
+    S.sel = s;
+    renderGrid(); renderTrackUi();
+    return;
+  }
+  drag = { t, s, moved: false, removeOnUp: false };
   if (!st.on) {
     newStep(S.cur, t, s, S.lastNote[t]);
-    S.track = t; S.sel = s;
+    S.track = t; setSel(s);
     changed(S.cur);
     previewStep(t, s);
-  } else if (S.track === t && S.sel === s && !e.shiftKey) {
-    removeStep(t, s);
-    return;
+  } else if (S.track === t && S.sel === s && S.selSet.size === 1) {
+    drag.removeOnUp = true;            // tas bort när du släpper, om du inte drar
   } else {
-    S.track = t; S.sel = s;
+    S.track = t; setSel(s);
     S.lastNote[t] = st.note;
     renderGrid();
     previewStep(t, s);
   }
   renderTrackUi();
 }
+// Dra över steg i samma spår: markera alla steg däremellan
+function cellEnter(e, t, s) {
+  if (!drag || !(e.buttons & 1) || t !== drag.t || s === drag.s && !drag.moved) return;
+  drag.moved = true;
+  const lo = Math.min(drag.s, s), hi = Math.max(drag.s, s);
+  S.selSet = new Set();
+  for (let k = lo; k <= hi; k++) if (stepGet(S.cur, t, k).on) S.selSet.add(k);
+  S.sel = drag.s;
+  renderGrid(); renderRight();
+}
+document.addEventListener("pointerup", () => {
+  if (drag && drag.removeOnUp && !drag.moved) removeStep(drag.t, drag.s);
+  drag = null;
+});
 
-function removeStep(t, s) {
-  G.gb_clear_step(S.cur, t, s);
-  liveStep(S.cur, t, s);
-  if (S.track === t && S.sel === s) S.sel = -1;
+function removeStep(t, s) { removeSteps(t, [s]); }
+function removeSteps(t, list) {
+  for (const s of list) { G.gb_clear_step(S.cur, t, s); liveStep(S.cur, t, s); S.selSet.delete(s); }
+  if (S.track === t && list.includes(S.sel)) S.sel = S.selSet.size ? [...S.selSet][0] : -1;
   changed(S.cur);
   renderRight();
+}
+// Kopiera, klistra in och flytta markerade steg
+function copySteps() {
+  const t = S.track, list = selectedSteps();
+  if (!list.length) return;
+  const m = mem();
+  S.clip = list.map(s => ({ off: s - list[0], b: m.slice(stBase(S.cur, t, s), stBase(S.cur, t, s) + SS) }));
+  toast("Copied " + list.length + (list.length === 1 ? " step" : " steps"));
+}
+function pasteSteps() {
+  if (!S.clip) return;
+  const t = S.track, len = trackLen(S.cur, t), start = Math.max(0, S.sel);
+  const m = mem();
+  S.selSet = new Set();
+  for (const c of S.clip) {
+    const s = (start + c.off) % len;
+    m.set(c.b, stBase(S.cur, t, s));
+    liveStep(S.cur, t, s);
+    S.selSet.add(s);
+  }
+  S.sel = start;
+  changed(S.cur); renderRight();
+  toast("Pasted " + S.clip.length + (S.clip.length === 1 ? " step" : " steps"));
+}
+function moveSteps(d) {
+  const t = S.track, len = trackLen(S.cur, t), list = selectedSteps();
+  if (!list.length) return;
+  const m = mem();
+  const data = list.map(s => m.slice(stBase(S.cur, t, s), stBase(S.cur, t, s) + SS));
+  list.forEach(s => G.gb_clear_step(S.cur, t, s));
+  const moved = list.map(s => (s + d + len) % len);
+  moved.forEach((s, i) => m.set(data[i], stBase(S.cur, t, s)));
+  new Set([...list, ...moved]).forEach(s => liveStep(S.cur, t, s));
+  S.selSet = new Set(moved);
+  S.sel = (S.sel + d + len) % len;
+  S.page = Math.floor(S.sel / 16);
+  changed(S.cur); renderRight();
 }
 
 let prevTimer = 0;
@@ -556,7 +626,7 @@ function renderPages() {
 }
 
 function selectTrack(t) {
-  if (S.track !== t) { S.track = t; S.sel = -1; }
+  if (S.track !== t) { S.track = t; setSel(-1); }
   renderGrid(); renderTrackUi();
 }
 function toggleMute(t) {
@@ -596,7 +666,7 @@ function patternUsed(p) {
   return false;
 }
 function selectPattern(p) {
-  S.cur = p; S.sel = -1;
+  S.cur = p; setSel(-1);
   post({ t: "select", p });
   if (S.live && S.box.connected) sx([0x14, p]);
   renderGrid(); renderTransport(); renderPatternButtons(); renderRight();
@@ -651,7 +721,7 @@ function recordNote(t, n) {
   if (S.playing && S.playCur === S.cur) s = S.sub < 6 ? S.pos[t] : (S.pos[t] + 1) % len;
   else {
     s = S.sel >= 0 && S.track === t ? S.sel : 0;
-    S.sel = (s + 1) % len;
+    setSel((s + 1) % len);
     S.page = Math.floor(S.sel / 16);
   }
   const st = stepGet(S.cur, t, s);
@@ -710,10 +780,16 @@ document.addEventListener("keydown", e => {
   if (e.code === "Space") { e.preventDefault(); togglePlay(); return; }
   if (k === "z") { S.octave = clamp(S.octave - 1, -3, 3); renderKeys(); return; }
   if (k === "x") { S.octave = clamp(S.octave + 1, -3, 3); renderKeys(); return; }
-  if ((k === "delete" || k === "backspace") && S.sel >= 0) { removeStep(S.track, S.sel); return; }
+  if ((k === "delete" || k === "backspace") && S.selSet.size) { removeSteps(S.track, selectedSteps()); return; }
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && k === "a") { S.selSet = new Set(); for (let s = 0; s < trackLen(S.cur, S.track); s++) if (stepGet(S.cur, S.track, s).on) S.selSet.add(s); if (S.sel < 0 && S.selSet.size) S.sel = [...S.selSet][0]; renderGrid(); renderRight(); e.preventDefault(); return; }
+  if (mod && k === "c") { copySteps(); e.preventDefault(); return; }
+  if (mod && k === "v") { pasteSteps(); e.preventDefault(); return; }
+  if (k === "escape") { setSel(S.sel); renderGrid(); renderRight(); return; }
+  if (e.altKey && (k === "arrowleft" || k === "arrowright")) { moveSteps(k === "arrowright" ? 1 : -1); e.preventDefault(); return; }
   if (k === "arrowleft" || k === "arrowright") {
     const len = trackLen(S.cur, S.track);
-    S.sel = ((S.sel < 0 ? 0 : S.sel) + (k === "arrowright" ? 1 : -1) + len) % len;
+    setSel(((S.sel < 0 ? 0 : S.sel) + (k === "arrowright" ? 1 : -1) + len) % len);
     S.page = Math.floor(S.sel / 16); S.follow = false; $("followBtn").classList.remove("on");
     renderGrid(); renderRight(); e.preventDefault(); return;
   }
@@ -744,63 +820,79 @@ function slider(label, value, fmt, onInput, opts = {}) {
 function renderStepTab() {
   const tab = $("tab-step");
   tab.innerHTML = "";
-  const t = S.track, s = S.sel;
-  if (s < 0 || !stepGet(S.cur, t, s).on) {
+  const t = S.track, list = selectedSteps();
+  if (!list.length) {
     tab.append(el("div", { class: "card" }, el("h3", {}, "Step"),
       el("div", {}, "Click a step in the grid to edit it."),
-      el("div", { class: "hint" }, "Each step can have its own note, probability, ratchet and locked knob values. Locks work like holding a step and turning a knob on the box.")));
+      el("div", { class: "hint" }, "Shift-click or drag across a lane to mark several steps, or press Ctrl+A for the whole track. Then every change goes to all of them, like holding several steps on the box."),
+      el("div", { class: "hint" }, "Each step can have its own note, probability, ratchet and locked knob values.")));
     return;
   }
-  const st = stepGet(S.cur, t, s);
-  const upd = () => { changed(S.cur, true); };
+  const multi = list.length > 1;
+  const first = list.includes(S.sel) ? S.sel : list[0];
+  const sts = list.map(s => stepGet(S.cur, t, s));
+  const st0 = stepGet(S.cur, t, first);
+  const same = f => sts.every(x => f(x) === f(sts[0]));
+  const upd = () => changed(S.cur, true);
+  const each = fn => list.forEach(fn);
   // Not
-  const noteCard = el("div", { class: "card" }, el("h3", {}, TRACK_LONG[t] + " · step " + (s + 1)));
+  const noteCard = el("div", { class: "card" }, el("h3", {}, TRACK_LONG[t] + " · " + (multi ? list.length + " steps" : "step " + (first + 1))));
+  const sameNote = same(x => x.note);
   if (t <= 2) {
-    const nSel = el("select", {}, ...Array.from({ length: 85 }, (_, i) => el("option", { value: 24 + i, selected: st.note === 24 + i }, noteName(24 + i))));
-    nSel.onchange = () => { setStepField(S.cur, t, s, "note", +nSel.value); S.lastNote[t] = +nSel.value; upd(); previewStep(t, s); renderStepTab(); };
-    const bump = d => () => { const n = clamp(stepGet(S.cur, t, s).note + d, 24, 108); setStepField(S.cur, t, s, "note", n); S.lastNote[t] = n; upd(); previewStep(t, s); renderStepTab(); };
-    noteCard.append(el("div", { class: "row" }, el("span", { class: "big" }, noteName(st.note)), el("span", { class: "grow" }), nSel),
-      el("div", { class: "row" }, el("button", { onclick: bump(-12) }, "−oct"), el("button", { onclick: bump(-1) }, "−1"), el("button", { onclick: bump(1) }, "+1"), el("button", { onclick: bump(12) }, "+oct")));
+    const nSel = el("select", {}, ...(sameNote ? [] : [el("option", { value: "", selected: true }, "Mixed")]),
+      ...Array.from({ length: 85 }, (_, i) => el("option", { value: 24 + i, selected: sameNote && st0.note === 24 + i }, noteName(24 + i))));
+    nSel.onchange = () => { if (!nSel.value) return; each(s => setStepField(S.cur, t, s, "note", +nSel.value)); S.lastNote[t] = +nSel.value; upd(); previewStep(t, first); renderStepTab(); };
+    const bump = d => () => { each(s => setStepField(S.cur, t, s, "note", clamp(stepGet(S.cur, t, s).note + d, 24, 108))); S.lastNote[t] = stepGet(S.cur, t, first).note; upd(); previewStep(t, first); renderStepTab(); };
+    noteCard.append(el("div", { class: "row" }, el("span", { class: "big" }, sameNote ? noteName(st0.note) : "Mixed"), el("span", { class: "grow" }), nSel),
+      el("div", { class: "row" }, el("button", { onclick: bump(-12) }, "−oct"), el("button", { onclick: bump(-1) }, "−1"), el("button", { onclick: bump(1) }, "+1"), el("button", { onclick: bump(12) }, "+oct"),
+        multi ? el("span", { class: "small" }, "moves every note") : null));
   } else {
     const names = t === 3 ? DRUMS : Array.from({ length: 16 }, (_, i) => "Rate " + i + " (" + Math.round(rateHz(i)) + " Hz)");
-    const sel = el("select", {}, ...names.map((n, i) => el("option", { value: 36 + i, selected: st.note === 36 + i }, n)));
-    sel.onchange = () => { setStepField(S.cur, t, s, "note", +sel.value); S.lastNote[t] = +sel.value; upd(); previewStep(t, s); renderStepTab(); };
-    noteCard.append(el("div", { class: "row" }, el("span", { class: "big" }, t === 3 ? DRUMS[st.note - 36] : "Rate " + (st.note - 36)), el("span", { class: "grow" }), sel));
+    const sel = el("select", {}, ...(sameNote ? [] : [el("option", { value: "", selected: true }, "Mixed")]),
+      ...names.map((n, i) => el("option", { value: 36 + i, selected: sameNote && st0.note === 36 + i }, n)));
+    sel.onchange = () => { if (!sel.value) return; each(s => setStepField(S.cur, t, s, "note", +sel.value)); S.lastNote[t] = +sel.value; upd(); previewStep(t, first); renderStepTab(); };
+    noteCard.append(el("div", { class: "row" }, el("span", { class: "big" }, !sameNote ? "Mixed" : t === 3 ? DRUMS[st0.note - 36] : "Rate " + (st0.note - 36)), el("span", { class: "grow" }), sel));
   }
-  noteCard.append(el("div", { class: "row" }, el("button", { onclick: () => previewStep(t, s) }, "▶ Listen"), el("button", { onclick: () => removeStep(t, s) }, "Remove step")));
+  noteCard.append(el("div", { class: "row" }, el("button", { onclick: () => previewStep(t, first) }, "▶ Listen"),
+    el("button", { onclick: () => removeSteps(t, list) }, multi ? "Remove " + list.length + " steps" : "Remove step"),
+    multi ? el("button", { onclick: () => { setSel(first); renderGrid(); renderStepTab(); } }, "Just one") : null));
   tab.append(noteCard);
 
   // Sannolikhet och ratchet
   const fmtProb = v => v === 0 ? "FILL only" : v >= 127 ? "Always" : pct(v);
-  const rat = el("span", { class: "seg" }, ...[1, 2, 3, 4].map(n => el("button", { class: st.ratchet === n ? "on" : "", onclick: () => { setStepField(S.cur, t, s, "ratchet", n); upd(); renderStepTab(); } }, "×" + n)));
-  tab.append(el("div", { class: "card" }, el("h3", {}, "Probability and ratchet"),
-    slider("Probability", st.prob, fmtProb, v => { setStepField(S.cur, t, s, "prob", v); changed(S.cur, true); }),
+  const sameRat = same(x => x.ratchet);
+  const rat = el("span", { class: "seg" }, ...[1, 2, 3, 4].map(n => el("button", { class: sameRat && st0.ratchet === n ? "on" : "", onclick: () => { each(s => setStepField(S.cur, t, s, "ratchet", n)); upd(); renderStepTab(); } }, "×" + n)));
+  const probRow = slider("Probability", st0.prob, fmtProb, v => { each(s => setStepField(S.cur, t, s, "prob", v)); changed(S.cur, true); });
+  if (!same(x => x.prob)) probRow.querySelector(".v").textContent = "Mixed";
+  tab.append(el("div", { class: "card" }, el("h3", {}, "Probability and ratchet"), probRow,
     el("div", { class: "row" }, el("label", {}, "Hits in the step"), rat)));
 
   // Lås
-  const locks = el("div", { class: "card" }, el("h3", {}, "Locks: values for this step only"));
+  const locks = el("div", { class: "card" }, el("h3", {}, multi ? "Locks on all " + list.length + " steps" : "Locks: values for this step only"));
   for (let k = 0; k < 8; k++) {
     if (k === K.PITCH || !knobUsed(t, k)) continue;
-    const locked = st.lock[k] !== 255;
+    const lockedN = sts.filter(x => x.lock[k] !== 255).length;
     const base = param(S.cur, t, k);
-    const val = locked ? st.lock[k] : base;
-    const cb = el("input", { type: "checkbox", checked: locked, title: "Lock this knob on the step" });
-    const v = el("span", { class: "v" }, fmtParam(t, k, val));
+    const val = st0.lock[k] !== 255 ? st0.lock[k] : (sts.find(x => x.lock[k] !== 255) || { lock: [] }).lock[k] ?? base;
+    const mixed = lockedN > 0 && !same(x => x.lock[k]);
+    const cb = el("input", { type: "checkbox", checked: lockedN === list.length, title: "Lock this knob on the step" });
+    cb.indeterminate = lockedN > 0 && lockedN < list.length;
+    const v = el("span", { class: "v" }, mixed ? "Mixed" : fmtParam(t, k, val));
     let ctl;
     if (k === 0) {
       const names = t === 4 ? DPCM_NAMES.map((_, i) => slotName(i)) : PRESETS[CHANNEL[t]];
-      ctl = el("select", { disabled: !locked }, ...names.map((n, i) => el("option", { value: i * 8 + 4, selected: (val >> 3) === i }, (i + 1) + " " + n)));
-      ctl.onchange = () => { setLock(S.cur, t, s, 0, +ctl.value); v.textContent = ""; upd(); previewStep(t, s); };
-      v.textContent = "";
+      ctl = el("select", { disabled: !lockedN }, ...names.map((n, i) => el("option", { value: i * 8 + 4, selected: (val >> 3) === i }, (i + 1) + " " + n)));
+      ctl.onchange = () => { each(s => setLock(S.cur, t, s, 0, +ctl.value)); upd(); previewStep(t, first); renderStepTab(); };
+      v.textContent = mixed ? "Mixed" : "";
     } else {
-      ctl = el("input", { type: "range", min: 0, max: 127, value: val, disabled: !locked, style: "--acc:" + TCOL[t] });
-      ctl.oninput = () => { setLock(S.cur, t, s, k, +ctl.value); v.textContent = fmtParam(t, k, +ctl.value); changed(S.cur, false); };
-      ctl.onchange = () => { renderGrid(); previewStep(t, s); };
+      ctl = el("input", { type: "range", min: 0, max: 127, value: val, disabled: !lockedN, style: "--acc:" + TCOL[t] });
+      ctl.oninput = () => { each(s => setLock(S.cur, t, s, k, +ctl.value)); v.textContent = fmtParam(t, k, +ctl.value); changed(S.cur, false); };
+      ctl.onchange = () => { renderGrid(); previewStep(t, first); };
     }
-    cb.onchange = () => { setLock(S.cur, t, s, k, cb.checked ? base : 255); upd(); renderStepTab(); };
+    cb.onchange = () => { each(s => setLock(S.cur, t, s, k, cb.checked ? val : 255)); upd(); renderStepTab(); };
     locks.append(el("div", { class: "kv lockrow" }, cb, el("label", {}, KNOB_NAMES[t][k]), ctl, v));
   }
-  locks.append(el("div", { class: "hint" }, "Unlocked knobs follow the track's sound. A locked instrument swaps the sound on just this step."));
+  locks.append(el("div", { class: "hint" }, multi ? "Every change goes to all marked steps. Unlocked knobs follow the track's sound in the Sound tab." : "Unlocked knobs follow the track's sound. A locked instrument swaps the sound on just this step."));
   tab.append(locks);
 }
 
@@ -1441,7 +1533,7 @@ function renderFilesTab() {
   tab.append(el("div", { class: "card" }, el("h3", {}, "Bank: all 16 patterns"),
     el("div", { class: "row" },
       el("button", { onclick: () => download("groovebox.bin", bankBytes()) }, "Save groovebox.bin…"),
-      el("button", { onclick: async () => { const f = await pickFile(".bin"); if (!f) return; try { loadBank(new Uint8Array(await f.arrayBuffer())); S.sel = -1; changedAll(); toast("Bank loaded"); } catch (e) { toast(e.message); } } }, "Open groovebox.bin…")),
+      el("button", { onclick: async () => { const f = await pickFile(".bin"); if (!f) return; try { loadBank(new Uint8Array(await f.arrayBuffer())); setSel(-1); changedAll(); toast("Bank loaded"); } catch (e) { toast(e.message); } } }, "Open groovebox.bin…")),
     el("div", { class: "hint" }, "Same file as on the box's SD card. Copy it to the card, or open the card's file here.")));
   const p = S.cur;
   const to = el("select", {}, ...Array.from({ length: 16 }, (_, i) => el("option", { value: i, selected: i === (p + 1) % 16 }, "Pattern " + (i + 1))));
@@ -1452,7 +1544,7 @@ function renderFilesTab() {
     el("div", { class: "row" }, el("label", {}, "Copy to"), to,
       el("button", { onclick: () => { const q = +to.value; mem().copyWithin(patBase(q), patBase(p), patBase(p) + PS); changed(q); toast("Copied to pattern " + (q + 1)); } }, "Copy")),
     el("div", { class: "row" },
-      el("button", { onclick: () => { if (!confirm("Clear pattern " + (p + 1) + "?")) return; G.gb_default(p); S.sel = -1; pushPatternLive(p); changed(p); renderRight(); } }, "Clear"),
+      el("button", { onclick: () => { if (!confirm("Clear pattern " + (p + 1) + "?")) return; G.gb_default(p); setSel(-1); pushPatternLive(p); changed(p); renderRight(); } }, "Clear"),
       el("button", { onclick: () => { G.gb_demo(p); pushPatternLive(p); changed(p); renderTransport(); } }, "Load the demo here"))));
   // Inställningar
   const s = S.settings;
