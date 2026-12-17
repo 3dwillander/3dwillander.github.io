@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121214">
+<title>NES Groovebox screen</title>
+<style>
+  :root {
+    --bg: #121214; --panel: #1d1d21; --panel2: #26262b; --line: #34343a;
+    --text: #ecebe6; --dim: #8b8a86; --red: #e40020; --white: #ffffff;
+    --p1: #e40058; --p2: #f87858; --tri: #3cbcfc; --noi: #b8b8f8; --dpcm: #58d854;
+    --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--mono); }
+  body { padding: max(10px, env(safe-area-inset-top)) 10px 16px; user-select: none; -webkit-user-select: none; }
+  .wrap { max-width: 520px; margin: 0 auto; display: grid; gap: 10px; }
+  @media (min-width: 900px) and (orientation: landscape) {
+    .wrap { max-width: 1100px; grid-template-columns: 1fr 1fr; align-items: start; }
+    .col { display: grid; gap: 10px; }
+  }
+  .col { display: grid; gap: 10px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+
+  /* Huvud */
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand { font-weight: 700; letter-spacing: .18em; font-size: 12px; color: var(--dim); }
+  .brand b { color: var(--red); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #444; flex: none; }
+  .dot.on { background: #3ad06a; box-shadow: 0 0 8px #3ad06a; }
+  .dot.demo { background: #f0b000; }
+  .spacer { flex: 1; }
+  #status { font-size: 11px; color: var(--dim); flex-basis: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button.btn { font: inherit; font-size: 12px; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 10px; letter-spacing: .06em; }
+  button.btn.primary { background: var(--red); border-color: var(--red); color: #fff; font-weight: 700; }
+  select { font: inherit; font-size: 12px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px; max-width: 160px; }
+
+  /* Översikt */
+  .top { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; }
+  .pat { font-size: 46px; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+  .pat small { display: block; font-size: 10px; font-weight: 400; color: var(--dim); letter-spacing: .2em; margin-bottom: 4px; }
+  .queued { font-size: 14px; color: var(--dim); margin-top: 4px; min-height: 18px; }
+  .queued.blink { animation: blink .5s steps(1) infinite; color: var(--text); }
+  @keyframes blink { 50% { opacity: .25; } }
+  .tempo { text-align: right; }
+  .tempo .bpm { font-size: 34px; font-weight: 800; line-height: 1; }
+  .tempo .sub { font-size: 11px; color: var(--dim); margin-top: 4px; }
+  .play { width: 46px; height: 46px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-size: 18px; color: var(--dim); }
+  .play.on { border-color: #3ad06a; color: #3ad06a; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 10px; letter-spacing: .12em; padding: 4px 7px; border-radius: 5px; border: 1px solid var(--line); color: var(--dim); }
+  .chip.on { color: #111; background: var(--text); border-color: var(--text); font-weight: 700; }
+  .chip.rec.on { background: var(--red); border-color: var(--red); color: #fff; }
+
+  /* Spår */
+  .tracks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .trk { text-align: center; padding: 9px 0 7px; border-radius: 8px; font-weight: 700; font-size: 13px;
+    border: 2px solid var(--c); color: var(--c); background: transparent; position: relative; }
+  .trk.sel { background: var(--c); color: #111; }
+  .trk.muted { opacity: .3; text-decoration: line-through; }
+  .trk .pos { display: block; font-size: 9px; font-weight: 400; opacity: .75; margin-top: 2px; }
+
+  /* Fokus: vad du gör just nu */
+  .focus { min-height: 92px; display: grid; gap: 6px; }
+  .focus .what { font-size: 11px; letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
+  .focus .val { font-size: 30px; font-weight: 800; line-height: 1.05; }
+  .focus .detail { font-size: 12px; color: var(--dim); }
+  .bar { height: 8px; background: #0b0b0d; border-radius: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--c, var(--text)); }
+
+  /* 64 steg */
+  .steps { display: grid; gap: 5px; }
+  .srow { display: grid; grid-template-columns: 22px repeat(16, 1fr); gap: 3px; align-items: center; }
+  .srow .lbl { font-size: 9px; color: var(--dim); }
+  .srow.cur .lbl { color: var(--text); font-weight: 700; }
+  .cell { aspect-ratio: 1; border-radius: 3px; background: #0b0b0d; position: relative; }
+  .cell.beat { background: #18181c; }
+  .cell.out { background: transparent; border: 1px dashed #26262b; }
+  .cell.on { background: var(--c); }
+  .cell.prob { background: color-mix(in srgb, var(--c) 45%, #0b0b0d); }
+  .cell.fill { background: transparent; box-shadow: inset 0 0 0 2px var(--c); }
+  .cell.lock::after { content: ""; position: absolute; right: 2px; top: 2px; width: 4px; height: 4px; border-radius: 50%; background: #111; }
+  .cell.rat::before { content: ""; position: absolute; left: 2px; right: 2px; bottom: 2px; height: 2px; background: repeating-linear-gradient(90deg, #111 0 2px, transparent 2px 4px); }
+  .cell.head { outline: 2px solid var(--white); outline-offset: 0; z-index: 1; }
+  .srow.cur .cell { box-shadow: 0 0 0 1px #3a3a40; }
+  .srow.cur .cell.fill { box-shadow: inset 0 0 0 2px var(--c), 0 0 0 1px #3a3a40; }
+
+  /* Rutnätet */
+  .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; touch-action: none; }
+  .key { aspect-ratio: 1; border-radius: 7px; background: #0c0c0e; border: 1px solid #000; position: relative;
+    display: grid; place-items: end center; padding-bottom: 3px; font-size: 7.5px; letter-spacing: .04em; color: rgba(255,255,255,.55); }
+  .key.lit { color: rgba(0,0,0,.65); font-weight: 700; }
+  .key.down { transform: scale(.92); }
+  .ctrl { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; margin-top: 10px; touch-action: none; }
+  .pill { font: inherit; font-size: 12px; letter-spacing: .14em; padding: 12px 0; border-radius: 22px; border: 1px solid var(--line);
+    background: var(--panel2); color: var(--text); }
+  .pill.held { background: var(--text); color: #111; }
+  .pill.red { color: var(--red); }
+
+  /* Rattar */
+  .knobs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; }
+  .knob { text-align: center; opacity: 1; }
+  .knob.na { opacity: .25; }
+  .knob svg { width: 58px; height: 58px; display: block; margin: 0 auto; }
+  .knob .n { font-size: 9px; letter-spacing: .1em; color: var(--dim); margin-top: 2px; text-transform: uppercase; }
+  .knob .v { font-size: 11px; margin-top: 1px; min-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .knob.hot .n { color: var(--text); }
+  .layer { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .layer h3, .panel h3 { margin: 0; font-size: 10px; letter-spacing: .2em; color: var(--dim); font-weight: 400; }
+  .panel h3 { margin-bottom: 8px; }
+
+  .help { font-size: 12px; color: var(--dim); line-height: 1.5; }
+  .help b { color: var(--text); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="col">
+    <header class="panel">
+      <span class="dot" id="dot"></span>
+      <span class="brand"><b>NES</b> GROOVEBOX</span>
+      <span class="spacer"></span>
+      <select id="portSel" class="hidden"></select>
+      <button class="btn primary" id="connectBtn">Connect</button>
+      <span id="status">Not connected</span>
+    </header>
+
+    <div class="panel hidden" id="helpPanel">
+      <div class="help" id="helpText"></div>
+    </div>
+
+    <section class="panel">
+      <div class="top">
+        <div>
+          <div class="pat"><small>PATTERN</small><span id="pat">--</span></div>
+          <div class="queued" id="queued"></div>
+        </div>
+        <div class="play" id="play">■</div>
+        <div class="tempo">
+          <div class="bpm" id="bpm">---</div>
+          <div class="sub" id="tempoSub">BPM</div>
+        </div>
+      </div>
+      <div class="chips" id="chips"></div>
+    </section>
+
+    <section class="tracks" id="tracks"></section>
+
+    <section class="panel focus" id="focus">
+      <div class="what" id="fWhat">Waiting for the box</div>
+      <div class="val" id="fVal">—</div>
+      <div class="bar" id="fBarWrap"><i id="fBar"></i></div>
+      <div class="detail" id="fDetail"></div>
+    </section>
+
+    <section class="panel">
+      <h3 id="stepsTitle">STEPS</h3>
+      <div class="steps" id="steps"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panel">
+      <h3>GRID · TAP TO PLAY</h3>
+      <div class="grid" id="grid"></div>
+      <div class="ctrl">
+        <button class="pill red" data-k="32">SHIFT</button>
+        <button class="pill red" data-k="33">START</button>
+        <button class="pill" data-k="34">◀</button>
+        <button class="pill" data-k="35">▶</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="layer"><h3 id="knobTitle">KNOBS</h3><h3 id="filterName"></h3></div>
+      <div class="knobs" id="knobs"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- Tabeller (samma som i firmware) ----------
+const TRACKS = ["P1", "P2", "TRI", "NOI", "DPCM"];
+const TRACK_NAMES = ["Pulse 1", "Pulse 2", "Triangle", "Noise", "DPCM"];
+const TCOL = ["#e40058", "#f87858", "#3cbcfc", "#b8b8f8", "#58d854"];
+const KEY_LABELS = { 16: "P1", 17: "P2", 18: "TRI", 19: "NOISE", 20: "DPCM", 21: "MUTE", 22: "FILL", 23: "PAGE",
+  24: "TRANSP", 25: "REC", 26: "PATTERN", 27: "NOTES", 28: "CHORD", 29: "ROLL", 30: "STUTTER", 31: "DIVE" };
+const VIEWS = ["Steps", "Notes", "Patterns", "Pages", "Transpose", "Scales", "Knob", "Choice", "Test mode"];
+const SCALES = ["Chromatic", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian", "Harmonic minor",
+  "Phrygian dominant", "Hungarian minor", "Major pentatonic", "Minor pentatonic", "Blues", "Whole tone", "In sen"];
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const ROLL = ["1/8", "1/16", "1/16T", "1/32", "1/64"];
+const FILTERS = ["NES", "Famicom", "Raw"];
+const ARPS = ["Octave", "Fifth", "Major", "Minor", "Major+oct", "Minor+oct", "Maj7", "Min7", "Sus4", "Fifth+oct",
+  "Major down", "Minor down", "Major up/down", "Minor up/down", "Two octaves", "Dark cluster"];
+const PRESETS = [
+  ["Pluck 12.5%", "Pluck 25%", "Lead 25% vib", "Lead 50%", "Soft 50%", "Staccato", "Singing lead", "Major arp",
+   "Minor arp", "Octave arp", "Dark cluster", "Long 75%", "Glide lead", "Laser", "Fall", "Deep vib pluck"],
+  null,
+  ["Short bass", "Mid bass", "Long bass", "Glide bass", "Octave bounce", "Fifth bounce", "Long vib", "Kick",
+   "Tom", "Fast glide", "Fifth+oct", "Major chord", "Minor chord", "Wobble", "Slow glide", "Falling bass"],
+  ["Standard", "Tight", "Long tails", "Metallic", "Dark", "Bright", "Ticks", "Dark metal", "Noise wall",
+   "Metal clicks", "Round", "Very short", "Long metal", "Rumble", "Hiss", "Beep"],
+  ["Kick", "Snare", "Clap", "Low tom", "High tom", "Closed hat", "Open hat", "Crash", "Rim", "Cowbell", "Zap",
+   "Timpani", "Orch hit", "Sub drop", "Bright snare", "Sunsoft bass"],
+];
+PRESETS[1] = PRESETS[0];
+// Rattarnas namn per spår. null = finns inte på den kanalen.
+const KNOB_NAMES = [
+  ["Instrument", "Length", "Duty", "Arp", "Vibrato", "Pitch", "Echo", "Level"],
+  ["Instrument", "Length", "Duty", "Arp", "Vibrato", "Pitch", "Echo", "Level"],
+  ["Instrument", "Length", null, "Arp", "Vibrato", "Pitch", null, null],
+  ["Instrument", "Length", "Metal", null, null, "Pitch", "Echo", "Level"],
+  ["Sample", "Length", "Loop", null, null, "Rate", null, "DMC level"],
+];
+const SHIFT_NAMES = ["Tempo", "Swing", "Track length", "Arp rate", "Vib rate", "Sweep", "Echo time", "Brightness"];
+const pct = v => Math.round(v * 100 / 127) + "%";
+const semis = v => { const s = Math.trunc((v - 64) * 12 / 63); return (s > 0 ? "+" : "") + s + " st"; };
+
+function fmtTrack(t, k, v) {
+  switch (k) {
+    case 0: return ((v >> 3) + 1) + " " + PRESETS[t][v >> 3];
+    case 1: return String(v);
+    case 2: if (t === 3) return v >= 64 ? "Metallic" : "Normal";
+            if (t === 4) return v >= 64 ? "Loop on" : "Loop off";
+            return ["12.5%", "25%", "50%", "75%"][v >> 5];
+    case 3: return v < 8 ? "Off" : ARPS[Math.min(15, Math.floor((v - 8) * 16 / 120))];
+    case 4: return v === 0 ? "Off" : String(v);
+    case 5: return semis(v);
+    case 6: return v === 0 ? "Off" : pct(v);
+    case 7: return t === 4 ? String(v) : String(Math.round(v * 15 / 127));
+  }
+  return String(v);
+}
+function fmtShift(k, v) {
+  switch (k) {
+    case 0: return (60 + Math.floor(v * 140 / 127)) + " BPM";
+    case 1: return (50 + Math.floor(v * 25 / 127)) + "%";
+    case 2: return (1 + Math.floor(v * 63 / 127)) + " steps";
+    case 5: return v === 64 ? "Off" : (v < 64 ? "Down " : "Up ") + Math.abs(v - 64);
+    case 6: return (1 + Math.floor(v * 7 / 127)) + " steps";
+    case 7: return pct(v);
+  }
+  return String(v);
+}
+
+// ---------- Status från lådan ----------
+let S = null;          // senaste status
+let lastStatusAt = 0;
+function parse(d) {
+  if (d.length < 211 || d[4] !== 2) return null;
+  let i = 5;
+  const s = {};
+  const f = d[i++], f2 = d[i++];
+  Object.assign(s, { playing: !!(f & 1), rec: !!(f & 2), fill: !!(f & 4), notes: !!(f & 8), follow: !!(f & 16),
+    ext: !!(f & 32), sync: !!(f & 64), chordLatched: !!(f2 & 1), roll: !!(f2 & 2), stutter: !!(f2 & 4),
+    half: !!(f2 & 8), dive: !!(f2 & 16), rise: !!(f2 & 32), shift: !!(f2 & 64) });
+  s.cur = d[i++]; s.queued = d[i++];
+  s.tempo = (d[i++] << 1) | d[i++];
+  s.swing = d[i++]; s.track = d[i++]; s.page = d[i++]; s.length = d[i++] || 64; s.pos = d[i++];
+  s.transpose = d[i++] - 64; s.chainLen = d[i++]; s.chainPos = d[i++]; s.view = d[i++];
+  s.scale = d[i++]; s.root = d[i++]; s.octave = d[i++] - 3; s.rollRate = d[i++]; s.stutterLen = d[i++];
+  s.filter = d[i++]; s.mutes = d[i++];
+  s.knob = d[i++]; s.knobKind = d[i++]; s.knobValue = d[i++]; s.overlay = !!d[i++];
+  s.params = Array.from(d.slice(i, i + 11)); i += 11;
+  s.trackPos = Array.from(d.slice(i, i + 5)); i += 5;
+  s.used = d[i] | (d[i + 1] << 7) | (d[i + 2] << 14); i += 3;
+  s.steps = Array.from(d.slice(i, i + 64)); i += 64;
+  s.rgb = [];
+  for (let k = 0; k < 32; k++) { s.rgb.push([d[i] << 1, d[i + 1] << 1, d[i + 2] << 1]); i += 3; }
+  return s;
+}
+
+// ---------- Ritning ----------
+const $ = id => document.getElementById(id);
+const tracksEl = $("tracks"), stepsEl = $("steps"), gridEl = $("grid"), knobsEl = $("knobs");
+let knobHotUntil = 0;
+
+function build() {
+  TRACKS.forEach((t, i) => {
+    const b = document.createElement("div");
+    b.className = "trk"; b.style.setProperty("--c", TCOL[i]);
+    b.innerHTML = t + '<span class="pos"></span>';
+    b.addEventListener("pointerdown", e => { e.preventDefault(); sendKey(16 + i, true); });
+    b.addEventListener("pointerup", () => sendKey(16 + i, false));
+    b.addEventListener("pointerleave", () => sendKey(16 + i, false, true));
+    tracksEl.appendChild(b);
+  });
+  for (let r = 0; r < 4; r++) {
+    const row = document.createElement("div"); row.className = "srow";
+    row.innerHTML = '<span class="lbl">' + (r + 1) + "</span>";
+    for (let c = 0; c < 16; c++) { const e = document.createElement("div"); e.className = "cell"; row.appendChild(e); }
+    stepsEl.appendChild(row);
+  }
+  for (let k = 0; k < 32; k++) {
+    const e = document.createElement("div");
+    e.className = "key"; e.textContent = KEY_LABELS[k] || "";
+    bindPress(e, k);
+    gridEl.appendChild(e);
+  }
+  document.querySelectorAll(".pill").forEach(p => bindPress(p, +p.dataset.k));
+  for (let k = 0; k < 8; k++) {
+    const e = document.createElement("div"); e.className = "knob";
+    e.innerHTML = '<svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="22" fill="#141417" stroke="#2c2c31" stroke-width="2"/>' +
+      '<path class="trk-arc" d="" fill="none" stroke="#2c2c31" stroke-width="5" stroke-linecap="round"/>' +
+      '<path class="val-arc" d="" fill="none" stroke-width="5" stroke-linecap="round"/>' +
+      '<line class="ptr" x1="30" y1="19" x2="30" y2="10" stroke="#ecebe6" stroke-width="3" stroke-linecap="round"/>' +
+      '<text x="30" y="34" text-anchor="middle" font-size="11" fill="#8b8a86" font-family="monospace">' + (k + 1) + "</text></svg>" +
+      '<div class="n"></div><div class="v"></div>';
+    knobsEl.appendChild(e);
+  }
+  knobsEl.querySelectorAll(".trk-arc").forEach(p => p.setAttribute("d", arc(0, 1)));
+}
+
+// Bågen går från -135° till +135°
+function arc(a0, a1) {
+  const r = 26, cx = 30, cy = 30;
+  const t0 = (-135 + 270 * a0) * Math.PI / 180, t1 = (-135 + 270 * a1) * Math.PI / 180;
+  const x0 = cx + r * Math.sin(t0), y0 = cy - r * Math.cos(t0), x1 = cx + r * Math.sin(t1), y1 = cy - r * Math.cos(t1);
+  const large = (t1 - t0) > Math.PI ? 1 : 0;
+  if (a1 - a0 < 0.002) return "M" + x0 + " " + y0;
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+function render() {
+  const s = S;
+  if (!s) return;
+  const col = TCOL[s.track];
+  // Översikt
+  $("pat").textContent = "P" + String(s.cur + 1).padStart(2, "0");
+  const q = $("queued");
+  if (s.queued < 16) { q.textContent = "→ P" + String(s.queued + 1).padStart(2, "0") + " at next bar"; q.className = "queued blink"; }
+  else if (s.chainLen > 1) { q.textContent = "Chain " + (s.chainPos + 1) + "/" + s.chainLen; q.className = "queued"; }
+  else { q.textContent = ""; q.className = "queued"; }
+  $("bpm").textContent = s.tempo;
+  $("tempoSub").textContent = (s.ext ? "MIDI CLOCK" : s.sync ? "SYNC IN" : "BPM") + " · swing " + s.swing + "%";
+  const pl = $("play"); pl.className = "play" + (s.playing ? " on" : ""); pl.textContent = s.playing ? "▶" : "■";
+  const chips = [
+    ["REC", s.rec, "rec"], ["FILL", s.fill], ["CHORD", s.chordLatched], ["ROLL " + ROLL[s.rollRate], s.roll],
+    [s.half ? "HALF TIME" : "STUTTER " + s.stutterLen, s.stutter || s.half], [s.rise ? "RISE" : "DIVE", s.dive || s.rise],
+    ["TRANSP " + (s.transpose > 0 ? "+" : "") + s.transpose, s.transpose !== 0], ["SHIFT", s.shift],
+  ];
+  $("chips").innerHTML = chips.map(([t, on, c]) => `<span class="chip ${c || ""} ${on ? "on" : ""}">${t}</span>`).join("");
+  $("filterName").textContent = "FILTER " + FILTERS[s.filter].toUpperCase();
+
+  // Spåren
+  [...tracksEl.children].forEach((b, i) => {
+    b.className = "trk" + (i === s.track ? " sel" : "") + ((s.mutes >> i) & 1 ? " muted" : "");
+    b.querySelector(".pos").textContent = s.playing ? "step " + (s.trackPos[i] + 1) : "";
+  });
+
+  // Fokus
+  const fW = $("fWhat"), fV = $("fVal"), fD = $("fDetail"), fB = $("fBar"), bw = $("fBarWrap");
+  bw.style.setProperty("--c", col);
+  let barV = -1;
+  if (s.overlay && s.knob < 8) {
+    const k = s.knob, v = s.knobValue;
+    const kinds = ["", "Lock on step", "Shift", "Probability", "Ratchet"];
+    if (s.knobKind === 3) { fW.textContent = TRACKS[s.track] + " · Step probability"; fV.textContent = v === 0 ? "FILL only" : v >= 127 ? "Always" : pct(v); barV = v; }
+    else if (s.knobKind === 4) { fW.textContent = TRACKS[s.track] + " · Ratchet"; fV.textContent = "×" + v; barV = v * 127 / 4; }
+    else if (s.knobKind === 2) { fW.textContent = "Shift · " + SHIFT_NAMES[k]; fV.textContent = fmtShift(k, v); barV = v; }
+    else {
+      const name = KNOB_NAMES[s.track][k] || "—";
+      fW.textContent = TRACKS[s.track] + " · " + name + (s.knobKind === 1 ? " · " + kinds[1] : "");
+      fV.textContent = KNOB_NAMES[s.track][k] ? fmtTrack(s.track, k, v) : "Not on this channel";
+      barV = v;
+    }
+    fD.textContent = s.knobKind === 1 ? "Locked steps blink on the grid" : "";
+    knobHotUntil = performance.now() + 1200;
+  } else {
+    const v = s.view;
+    fW.textContent = TRACK_NAMES[s.track] + " · " + (VIEWS[v] || "");
+    if (v === 1) {
+      fV.textContent = s.track >= 3 ? (s.track === 3 ? "16 drums" : "16 rates") : SCALES[s.scale];
+      fD.textContent = s.track >= 3 ? "Pads play the channel directly" : "Key " + NOTE_NAMES[s.root] + " · octave " + (s.octave > 0 ? "+" : "") + s.octave + (s.rec ? " · recording" : "");
+    } else if (v === 2) { fV.textContent = "Pick pattern"; fD.textContent = "Press several steps for a chain · SHIFT copies"; }
+    else if (v === 3) { fV.textContent = "Page " + (s.page + 1) + "/" + Math.max(1, Math.ceil(s.length / 16)); fD.textContent = "Step 16 = follow the playhead"; }
+    else if (v === 4) { fV.textContent = "Transpose " + (s.transpose > 0 ? "+" : "") + s.transpose; fD.textContent = "Steps 1–8 up, 9–16 down, at next bar"; }
+    else if (v === 5) { fV.textContent = SCALES[s.scale]; fD.textContent = "Key " + NOTE_NAMES[s.root] + " · flick the selector to change key"; }
+    else if (v === 8) { fV.textContent = "Test mode"; fD.textContent = "Restart the box to leave"; }
+    else {
+      fV.textContent = "Page " + (s.page + 1) + " of " + Math.max(1, Math.ceil(s.length / 16));
+      fD.textContent = "Length " + s.length + (s.follow ? " · following playhead" : " · page locked");
+    }
+  }
+  fB.style.width = barV >= 0 ? (barV * 100 / 127) + "%" : "0";
+  bw.style.visibility = barV >= 0 ? "visible" : "hidden";
+
+  // 64 steg
+  $("stepsTitle").textContent = TRACK_NAMES[s.track].toUpperCase() + " · " + s.length + " STEPS";
+  [...stepsEl.children].forEach((row, r) => {
+    row.className = "srow" + (r === s.page ? " cur" : "");
+    const cells = row.querySelectorAll(".cell");
+    cells.forEach((c, i) => {
+      const n = r * 16 + i, f = s.steps[n];
+      let cls = "cell";
+      if (n >= s.length) cls += " out";
+      else if (f & 1) cls += (f & 8) ? " fill" : (f & 4) ? " prob" : " on";
+      else if (i % 4 === 0) cls += " beat";
+      if (f & 1 && f & 2) cls += " lock";
+      if (f & 1 && f & 16) cls += " rat";
+      if (s.playing && n === s.pos) cls += " head";
+      c.className = cls; c.style.setProperty("--c", col);
+    });
+  });
+
+  // Rutnätet
+  [...gridEl.children].forEach((e, k) => {
+    const [r, g, b] = s.rgb[k];
+    const lit = r + g + b > 60;
+    e.style.background = lit ? `rgb(${r},${g},${b})` : (r + g + b > 0 ? `rgb(${r + 10},${g + 10},${b + 12})` : "#0c0c0e");
+    e.style.boxShadow = lit ? `0 0 12px rgba(${r},${g},${b},.45)` : "none";
+    e.classList.toggle("lit", lit && (r * 0.3 + g * 0.6 + b * 0.1) > 120);
+  });
+  $("knobTitle").textContent = (s.shift ? "SHIFT KNOBS" : TRACKS[s.track] + " KNOBS");
+  // Rattarna
+  const hot = performance.now() < knobHotUntil ? s.knob : -1;
+  [...knobsEl.children].forEach((e, k) => {
+    const name = s.shift ? SHIFT_NAMES[k] : KNOB_NAMES[s.track][k];
+    let v = s.params[k];
+    if (s.shift) v = [ -1, -1, -1, s.params[8], -1, s.params[10], s.params[9], -1 ][k];
+    if (s.shift && k === 0) v = Math.round((s.tempo - 60) * 127 / 140);
+    if (s.shift && k === 1) v = Math.round((s.swing - 50) * 127 / 25);
+    if (s.shift && k === 2) v = Math.round((s.length - 1) * 127 / 63);
+    const sameLayer = s.shift ? s.knobKind === 2 : s.knobKind <= 1;
+    if (hot === k && sameLayer) v = s.knobValue;
+    e.className = "knob" + (name ? "" : " na") + (hot === k ? " hot" : "");
+    e.querySelector(".n").textContent = name || "—";
+    const known = v >= 0 && name;
+    e.querySelector(".v").textContent = !name ? "" : !known ? "" : s.shift ? fmtShift(k, v) : fmtTrack(s.track, k, v);
+    e.querySelector(".val-arc").setAttribute("d", known ? arc(0, v / 127) : arc(0, 0));
+    e.querySelector(".val-arc").setAttribute("stroke", s.shift ? "#ecebe6" : col);
+    const a = known ? (-135 + 270 * v / 127) : -135;
+    e.querySelector(".ptr").setAttribute("transform", `rotate(${a} 30 30)`);
+    e.querySelector(".ptr").setAttribute("opacity", known ? 1 : 0.2);
+  });
+}
+
+// ---------- MIDI ----------
+let midi = null, out = null, inp = null, demo = false, demoTimer = null;
+const HELLO = [0xF0, 0x7D, 0x47, 0x42, 0x02, 0xF7];
+
+function setStatus(text, state) {
+  $("status").textContent = text;
+  $("dot").className = "dot" + (state ? " " + state : "");
+}
+function showHelp(html) { $("helpPanel").classList.toggle("hidden", !html); $("helpText").innerHTML = html || ""; }
+
+async function connect() {
+  if (demo) stopDemo();
+  if (!navigator.requestMIDIAccess) {
+    showHelp("This browser has no Web MIDI. Use <b>Chrome on Android</b> (or Chrome/Edge on a computer), and open the page over <b>https</b>. " +
+      "<br><br>Tap <b>Demo</b> to see the layout anyway.");
+    offerDemo();
+    return;
+  }
+  try {
+    midi = await navigator.requestMIDIAccess({ sysex: true });
+  } catch (e) {
+    showHelp("MIDI access was refused (" + (e.message || e.name) + "). Allow MIDI with <b>SysEx</b> for this site in Chrome's site settings, and make sure the page is opened over <b>https</b>.");
+    offerDemo();
+    return;
+  }
+  midi.onstatechange = () => pickPorts();
+  pickPorts();
+}
+
+function pickPorts() {
+  const outs = [...midi.outputs.values()], ins = [...midi.inputs.values()];
+  const sel = $("portSel");
+  const want = sel.value;
+  const score = p => /teensy|groovebox|nes/i.test(p.name) ? 2 : 1;
+  sel.innerHTML = outs.map(o => `<option value="${o.id}">${o.name}</option>`).join("");
+  sel.classList.toggle("hidden", outs.length < 2);
+  let o = outs.find(p => p.id === want) || outs.sort((a, b) => score(b) - score(a))[0];
+  if (!o) {
+    out = inp = null;
+    setStatus("No MIDI device. Plug the box in with an OTG cable.", "");
+    showHelp("Plug the box into the phone with a <b>USB OTG cable</b> (USB-C to micro-USB). If Android asks what the USB connection is for, choose <b>MIDI</b>.");
+    return;
+  }
+  sel.value = o.id;
+  out = o;
+  if (inp) inp.onmidimessage = null;
+  inp = ins.find(i => i.name === o.name) || ins.sort((a, b) => score(b) - score(a))[0] || null;
+  if (inp) inp.onmidimessage = onMsg;
+  setStatus("Connected to " + o.name + ", waiting…", "");
+  showHelp("");
+  hello();
+}
+
+function onMsg(e) {
+  const d = e.data;
+  if (d[0] !== 0xF0 || d[1] !== 0x7D || d[2] !== 0x47 || d[3] !== 0x42) return;
+  const s = parse(d);
+  if (!s) return;
+  S = s; lastStatusAt = performance.now();
+  setStatus((out ? out.name : "Box") + " · live", "on");
+  render();
+}
+
+function hello() { if (out) try { out.send(HELLO); } catch (e) {} }
+setInterval(() => {
+  if (demo) return;
+  hello();
+  if (out && performance.now() - lastStatusAt > 3000) setStatus("Connected to " + out.name + ", no answer. Is the v1.0-beta firmware on it?", "");
+}, 1000);
+
+const downKeys = new Set();
+function sendKey(k, down, onlyIfDown) {
+  if (onlyIfDown && !downKeys.has(k)) return;
+  if (down) downKeys.add(k); else downKeys.delete(k);
+  if (demo) { demoKey(k, down); return; }
+  if (!out) return;
+  try { out.send([0xF0, 0x7D, 0x47, 0x42, 0x01, k, down ? 1 : 0, 0xF7]); } catch (e) {}
+}
+function bindPress(el, k) {
+  el.addEventListener("pointerdown", e => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add("down", "held"); sendKey(k, true); });
+  const up = () => { el.classList.remove("down", "held"); sendKey(k, false, true); };
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+}
+
+// ---------- Demo (utan låda) ----------
+function offerDemo() {
+  if ($("demoBtn")) return;
+  const b = document.createElement("button");
+  b.className = "btn"; b.id = "demoBtn"; b.textContent = "Demo";
+  b.onclick = startDemo;
+  $("connectBtn").after(b);
+}
+function startDemo() {
+  demo = true;
+  setStatus("Demo: made-up data, no box", "demo");
+  let t = 0;
+  const steps = Array(64).fill(0);
+  [0, 3, 6, 8, 10, 14, 16, 19, 22, 24, 26, 30].forEach(i => steps[i] = 1);
+  steps[6] |= 2; steps[14] |= 2 | 16; steps[22] |= 4; steps[30] = 1 | 8;
+  const base = { playing: true, rec: false, fill: false, notes: false, follow: true, ext: false, sync: false, chordLatched: false,
+    roll: false, stutter: false, half: false, dive: false, rise: false, shift: false, cur: 2, queued: 127, tempo: 145, swing: 54,
+    track: 0, page: 0, length: 32, pos: 0, transpose: 0, chainLen: 0, chainPos: 0, view: 0, scale: 9, root: 4, octave: 0,
+    rollRate: 1, stutterLen: 1, filter: 1, mutes: 0, knob: 4, knobKind: 0, knobValue: 70, overlay: false,
+    params: [20, 127, 40, 0, 40, 64, 50, 127, 96, 40, 64], trackPos: [0, 0, 0, 0, 0], used: 7, steps, rgb: [] };
+  clearInterval(demoTimer);
+  demoTimer = setInterval(() => {
+    t++;
+    const pos = t % 32;
+    const s = Object.assign({}, base, { pos, page: Math.floor(pos / 16), trackPos: [pos, pos % 16, pos, pos % 16, pos],
+      overlay: (t % 80) > 60, knobValue: 40 + Math.round(40 * Math.sin(t / 6)), queued: (t % 120) > 100 ? 3 : 127 });
+    s.rgb = [];
+    for (let k = 0; k < 32; k++) {
+      let c = [22, 22, 22];
+      if (k < 16) { const n = s.page * 16 + k; c = n === pos ? [255, 255, 255] : (steps[n] & 1) ? [228, 0, 88] : [22, 22, 22]; }
+      else if (k < 21) c = k - 16 === 0 ? [228, 0, 88] : TCOL[k - 16].match(/\w\w/g).map(h => parseInt(h, 16) / 5 | 0);
+      if (downKeys.has(k)) c = [255, 255, 255];
+      s.rgb.push(c);
+    }
+    S = s; render();
+  }, 125);
+}
+function stopDemo() { demo = false; clearInterval(demoTimer); const b = $("demoBtn"); if (b) b.remove(); }
+function demoKey() {}
+
+// ---------- Start ----------
+build();
+$("connectBtn").onclick = () => { connect(); keepAwake(); };
+$("portSel").onchange = () => midi && pickPorts();
+setInterval(render, 100);
+offerDemo();
+
+// Håll telefonens skärm tänd medan sidan är öppen
+let wake = null;
+async function keepAwake() { try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && wake) keepAwake(); });
+</script>
+</body>
+</html>
