@@ -363,6 +363,7 @@ function render() {
     if (s.knobKind === 3) { fW.textContent = TRACKS[s.track] + " · Step probability"; fV.textContent = v === 0 ? "FILL only" : v >= 127 ? "Always" : pct(v); barV = v; }
     else if (s.knobKind === 4) { fW.textContent = TRACKS[s.track] + " · Ratchet"; fV.textContent = "×" + v; barV = v * 127 / 4; }
     else if (s.knobKind === 2) { fW.textContent = "Shift · " + SHIFT_NAMES[k]; fV.textContent = fmtShift(k, v); barV = v; }
+    else if (s.knobKind === 5) { fW.textContent = TRACKS[s.track] + " · Unison"; fV.textContent = v === 0 ? "Off" : "+" + Math.round(v / 127 * 50) + " cents"; barV = v; }
     else {
       const name = KNOB_NAMES[s.track][k] || "—";
       fW.textContent = TRACKS[s.track] + " · " + name + (s.knobKind === 1 ? " · " + kinds[1] : "");
