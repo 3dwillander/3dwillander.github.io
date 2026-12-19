@@ -223,7 +223,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
     <div class="mixrow knobs small" id="mixer"></div>
   </section>
   <section class="panel">
-    <h3>EFFEKTER <span class="spacer"></span><span style="font-weight:400">håll inne · Q–I och A–K</span></h3>
+    <h3>EFFEKTER <span class="spacer"></span><button id="holdBtn" class="small" title="Håll HOLD: effekterna ligger kvar så länge du håller (L)">HOLD</button><button id="lockBtn" class="small" title="Lås HOLD (som SHIFT+HOLD): effekterna ligger kvar tills du trycker igen (Shift+L)">🔒</button></h3>
     <div class="perf16" id="perf16"></div>
     <div class="fx knobs small" id="fx" style="margin-top:10px"></div>
   </section>
@@ -360,7 +360,7 @@ function sync(abs, len) { post({ t: "w", o: abs - L.proj, b: mem().slice(abs, ab
 
 // ==================== Tillstånd ====================
 const U = {
-  sel: 0, pat: 0, mode: "step", songSel: -1, selStep: -1, cat: 0, view: new Array(TRACKS).fill(null), oct: new Array(TRACKS).fill(null),
+  sel: 0, pat: 0, mode: "step", perfDown: new Set(), holdDown: false, holdLock: false, songSel: -1, selStep: -1, cat: 0, view: new Array(TRACKS).fill(null), oct: new Array(TRACKS).fill(null),
   status: null, playing: false, rec: false, solo: 0, perf: 0, clipboard: null, storeMode: false, len: new Array(TRACKS).fill(null),
 };
 
@@ -981,8 +981,33 @@ function renderPerf() {
     box.append(b);
   });
 }
-function perfOn(m) { startAudio(); U.perf = m; post({ t: "perf", m, on: true }); document.querySelectorAll(".perf16 button").forEach(b => b.classList.toggle("on", b.id === "perf" + m)); }
-function perfOff(m) { post({ t: "perf", m, on: false }); if (U.perf === m) U.perf = 0; $("perf" + m)?.classList.remove("on"); }
+// HOLD: medan HOLD hålls (eller är låst) ligger effekten kvar när man släpper den.
+// Samma effekt igen stänger av den.
+const latched = () => U.holdDown || U.holdLock;
+function perfOn(m) {
+  startAudio();
+  U.perfDown.add(m);
+  if (latched() && U.perf === m) { U.perfDown.delete(m); perfStop(); return; }
+  U.perf = m; post({ t: "perf", m, on: true }); showPerf();
+}
+function perfOff(m) {
+  U.perfDown.delete(m);
+  if (latched()) return;
+  if (U.perf === m) perfStop();
+}
+function perfStop() { if (U.perf) post({ t: "perf", m: U.perf, on: false }); U.perf = 0; showPerf(); }
+function showPerf() {
+  document.querySelectorAll(".perf16 button").forEach(b => b.classList.toggle("on", b.id === "perf" + U.perf));
+  $("holdBtn")?.classList.toggle("on", !!U.holdDown || !!U.holdLock);
+  const lk = $("lockBtn"); if (lk) { lk.classList.toggle("on", !!U.holdLock); lk.textContent = U.holdLock ? "🔒 låst" : "🔒"; }
+}
+function holdDown() { U.holdDown = true; showPerf(); }
+function holdUp() { U.holdDown = false; if (!U.holdLock && U.perf && !U.perfDown.has(U.perf)) perfStop(); showPerf(); }
+function holdLockToggle() {
+  U.holdLock = !U.holdLock;
+  if (!U.holdLock && !U.holdDown && U.perf && !U.perfDown.has(U.perf)) perfStop();
+  showPerf(); toast(U.holdLock ? "HOLD låst: effekterna ligger kvar tills du trycker igen" : "HOLD av");
+}
 function renderFx() {
   const box = $("fx"); box.textContent = "";
   const F = (label, f, opts = {}) => box.append(makeKnob({ label, color: "var(--accent)", get: () => proj(f), set: v => proj(f, v), ...opts }));
@@ -1104,6 +1129,7 @@ document.addEventListener("keydown", e => {
   if (e.repeat) { if (k in PIANO || PERF_KEYS.includes(k)) e.preventDefault(); return; }
   if (k === " ") { e.preventDefault(); togglePlay(); return; }
   if (U.mode === "perf") {
+    if (k === "l") { e.preventDefault(); if (e.shiftKey) holdLockToggle(); else holdDown(); return; }
     if (/^[1-8]$/.test(k)) { const t = +k - 1; setMute(t, !trk(t, TO.mute)); return; }
     const i = PERF_KEYS.indexOf(k);
     if (i >= 0) { e.preventDefault(); perfOn(i + 1); return; }
@@ -1124,6 +1150,7 @@ document.addEventListener("keyup", e => {
   const k = e.key.toLowerCase();
   const i = PERF_KEYS.indexOf(k);
   if (U.mode === "perf" && i >= 0) perfOff(i + 1);
+  if (k === "l" && U.holdDown) holdUp();
   if (held.has(k)) { post({ t: "off", tr: U.sel, n: held.get(k) }); held.delete(k); }
 });
 function togglePlay() { startAudio(); post({ t: "play", on: !U.playing }); }
@@ -1291,6 +1318,11 @@ async function boot() {
   $("tabStep").onclick = () => setMode("step");
   $("tabPerf").onclick = () => setMode("perf");
   $("patCopy").onclick = copyPattern;
+  const hb = $("holdBtn");
+  hb.addEventListener("pointerdown", e => { e.preventDefault(); hb.setPointerCapture(e.pointerId); if (e.shiftKey) holdLockToggle(); else holdDown(); });
+  hb.addEventListener("pointerup", holdUp);
+  hb.addEventListener("pointercancel", holdUp);
+  $("lockBtn").onclick = holdLockToggle;
   $("patPaste").onclick = pastePattern;
   $("midiBtn").onclick = startMidi;
   $("fileBtn").onclick = fileMenu;
