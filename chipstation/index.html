@@ -155,8 +155,12 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
 }
 @media (max-width: 760px) {
   main { grid-template-columns: minmax(0, 1fr); padding: 8px; }
-  #tracks { flex-direction: row; overflow-x: auto; }
-  .trk { min-width: 160px; }
+  #tracks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  .trk { padding: 5px; }
+  .trk .row1 { flex-wrap: wrap; gap: 3px; }
+  .trk .name { flex: 1 1 100%; font-size: 12px; }
+  .trk .chip { flex: 1; }
+  .trk .empty { display: none; }
   .knob svg { width: 48px; height: 48px; }
   .presets { max-height: 120px; }
   .pats { grid-template-columns: repeat(8, 1fr); }
@@ -439,7 +443,7 @@ function renderTracks() {
     const d = el("div", { class: "trk" + (t === U.sel ? " sel" : "") + (muted ? " muted" : ""), style: `--c:${tc(t)}`, id: "trk" + t, onclick: () => selectTrack(t) },
       el("div", { class: "row1" },
         el("span", { class: "name", ondblclick: e => { e.stopPropagation(); const n = prompt("Spårets namn", trackName(t)); if (n != null) { setTrackName(t, n); renderAll(); } } }, (t + 1) + " " + trackName(t)),
-        el("span", { class: "chip" }, CHIP_SHORT[sound(t, SO.chip)] + (clipHas(t, U.pat) ? "" : " ·tomt")),
+        el("span", { class: "chip" }, CHIP_SHORT[sound(t, SO.chip)], clipHas(t, U.pat) ? null : el("span", { class: "empty" }, " ·tomt")),
         el("button", { class: "ms m" + (muted ? " on" : ""), title: "Tysta", onclick: e => { e.stopPropagation(); setMute(t, !trk(t, TO.mute)); } }, "M"),
         el("button", { class: "ms s" + (solo ? " on" : ""), title: "Solo", onclick: e => { e.stopPropagation(); U.solo ^= 1 << t; post({ t: "solo", mask: U.solo }); renderTracks(); } }, "S")),
       el("div", { class: "meter", id: "meter" + t }));
