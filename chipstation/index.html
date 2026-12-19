@@ -371,7 +371,7 @@ function sync(abs, len) { post({ t: "w", o: abs - L.proj, b: mem().slice(abs, ab
 
 // ==================== Tillstånd ====================
 const U = {
-  sel: 0, pat: 0, mode: "step", lockMode: false, lockKey: false, gridHold: -1, held: -1, heldUsed: false, perfDown: new Set(), holdDown: false, holdLock: false, songSel: -1, selStep: -1, cat: 0, view: new Array(TRACKS).fill(null), oct: new Array(TRACKS).fill(null),
+  sel: 0, pat: 0, mode: "step", lastNote: new Array(TRACKS).fill(null), lockMode: false, lockKey: false, gridHold: -1, held: -1, heldUsed: false, perfDown: new Set(), holdDown: false, holdLock: false, songSel: -1, selStep: -1, cat: 0, view: new Array(TRACKS).fill(null), oct: new Array(TRACKS).fill(null),
   status: null, playing: false, rec: false, solo: 0, perf: 0, clipboard: null, storeMode: false, len: new Array(TRACKS).fill(null),
 };
 
@@ -666,21 +666,36 @@ function gridUp() {
   if (paint && paint.touchWait) { clearTimeout(paint.timer); const p = paint.p; paint = { add: false, row: p.row, last: -1 }; applyPaint(p, true); }
   if (paint) { paint = null; renderTracksLite(); }
 }
+// En ny ton ärver styrka, längd, flaggor och lås från den senast borttagna tonen på spåret,
+// annars från närmaste ton före (eller efter) i mönstret. Då låter den som resten.
+function templateStep(t, c, s) {
+  if (U.lastNote[t]) return { ...U.lastNote[t], lock: U.lastNote[t].lock.slice() };
+  const n = clipLen(t, c);
+  for (let d = 1; d < n; d++) {
+    for (const j of [s - d, s + d]) {
+      if (j < 0 || j >= n) continue;
+      const x = stepGet(t, c, j);
+      if (x.note) return { ...x, flags: x.flags & ~7, prob: 100, micro: 0, lock: x.lock.slice() };
+    }
+  }
+  return null;
+}
 function applyPaint(p, first) {
   paint.last = p.s;
   const t = U.sel, c = U.pat;
   const x = stepGet(t, c, p.s);
   if (paint.add) {
-    const y = x.note ? x : blankStep();
+    const tpl = x.note ? null : templateStep(t, c, p.s);
+    const y = x.note ? x : (tpl || blankStep());
     if (gridSamples) { y.note = 60; y.lock[0] = gridRows[p.row] * 8 + 4; }
-    else if (gridDrum) { y.note = y.note || drumNote(t); }
+    else if (gridDrum) { y.note = (tpl && tpl.note) || y.note || drumNote(t); }
     else y.note = gridRows[p.row];
-    if (!x.note) { y.len = gridDrum ? 2 : defaultLen(t); }
+    if (!x.note && !tpl) { y.len = gridDrum ? 2 : defaultLen(t); }
     stepPut(t, c, p.s, y);
     U.selStep = p.s;
     if (first && !U.playing) audition(t, y);
   } else {
-    if (x.note && rowOf(x) === p.row) { stepPut(t, c, p.s, blankStep()); if (U.selStep === p.s) U.selStep = -1; }
+    if (x.note && rowOf(x) === p.row) { U.lastNote[t] = { ...x, flags: x.flags & ~7, prob: 100, micro: 0, lock: x.lock.slice() }; stepPut(t, c, p.s, blankStep()); if (U.selStep === p.s) U.selStep = -1; }
   }
   drawGrid(); renderInspector();
 }
@@ -1266,7 +1281,7 @@ function autosave() {
 function loadBytes(b) {
   if (b.length !== L.size || String.fromCharCode(b[0], b[1], b[2], b[3]) !== "CHS2") { toast("Inte ett chipstation-projekt (eller en äldre version)"); return false; }
   mem().set(b, L.proj);
-  syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null);
+  syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
   U.pat = proj(PO.pattern) < PATTERNS ? proj(PO.pattern) : 0;
   renderHeader(); renderFx(); renderAll(); autosave();
   return true;
@@ -1274,7 +1289,7 @@ function loadBytes(b) {
 function loadTemplate(i) {
   G.cs_template(i);
   post({ t: "play", on: false });
-  syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null);
+  syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
   U.pat = proj(PO.pattern);
   renderHeader(); renderFx(); renderAll(); autosave();
 }
