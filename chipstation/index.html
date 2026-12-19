@@ -114,6 +114,8 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 10
 .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; max-height: 150px; overflow: auto; margin-bottom: 10px; }
 .presets button { text-align: left; padding: 4px 7px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .presets button.cur { border-color: var(--c); color: var(--c); }
+.cats button.empty { opacity: .3; }
+.cats .allchips { margin-left: auto; font-size: 11px; }
 .presets button i { font-style: normal; color: var(--dim); font-size: 10px; margin-left: 4px; }
 .lockbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 11px; color: var(--dim); margin: 2px 0 6px; }
 .lockbar button { font-size: 11px; padding: 3px 8px; }
@@ -371,7 +373,7 @@ function sync(abs, len) { post({ t: "w", o: abs - L.proj, b: mem().slice(abs, ab
 
 // ==================== Tillstånd ====================
 const U = {
-  sel: 0, pat: 0, mode: "step", lastNote: new Array(TRACKS).fill(null), lockMode: false, lockKey: false, gridHold: -1, held: -1, heldUsed: false, perfDown: new Set(), holdDown: false, holdLock: false, songSel: -1, selStep: -1, cat: 0, view: new Array(TRACKS).fill(null), oct: new Array(TRACKS).fill(null),
+  sel: 0, pat: 0, mode: "step", allChips: false, lastNote: new Array(TRACKS).fill(null), lockMode: false, lockKey: false, gridHold: -1, held: -1, heldUsed: false, perfDown: new Set(), holdDown: false, holdLock: false, songSel: -1, selStep: -1, cat: 0, view: new Array(TRACKS).fill(null), oct: new Array(TRACKS).fill(null),
   status: null, playing: false, rec: false, solo: 0, perf: 0, clipboard: null, storeMode: false, len: new Array(TRACKS).fill(null),
 };
 
@@ -923,11 +925,16 @@ function renderSound() {
   CHIPS.forEach((n, i) => chips.append(el("button", { class: i === ch ? "on" : "", onclick: () => { sound(t, SO.chip, i); if (i === 4 && !sound(t, SO.filter)) sound(t, SO.filter, 1); renderAll(); audition(t, { note: (defaultOct(t) + 1) * 12 + 12 + proj(PO.root), vel: 110 }); } }, n)));
   // kategorier och ljudkort
   const cats = $("cats"); cats.textContent = "";
-  CATS.forEach((n, i) => cats.append(el("button", { class: i === U.cat ? "on" : "", onclick: () => { U.cat = i; renderSound(); } }, n)));
+  // bara valt chip, om man inte slagit på "Alla chip"
+  const fits = p => U.allChips || p.sound[0] === ch;
+  const count = i => presetList.filter(p => p.cat === i && fits(p)).length;
+  if (!count(U.cat)) { const f = CATS.findIndex((_, i) => count(i)); if (f >= 0) U.cat = f; }
+  CATS.forEach((n, i) => { const c = count(i); cats.append(el("button", { class: (i === U.cat ? "on" : "") + (c ? "" : " empty"), disabled: !c, onclick: () => { U.cat = i; renderSound(); } }, n)); });
+  cats.append(el("button", { class: "allchips" + (U.allChips ? " on" : ""), title: "Visa ljud från alla chip, inte bara " + CHIPS[ch], onclick: () => { U.allChips = !U.allChips; renderSound(); } }, U.allChips ? "Alla chip ✓" : "Alla chip"));
   const pr = $("presets"); pr.textContent = "";
   const cur = curPresetName(t);
-  presetList.filter(p => p.cat === U.cat).sort((a, b) => (a.sound[0] !== ch) - (b.sound[0] !== ch))
-    .forEach(p => pr.append(el("button", { class: p.name === cur ? "cur" : "", title: CHIPS[p.sound[0]], onclick: () => applyPreset(t, p) }, p.name, el("i", {}, CHIP_SHORT[p.sound[0]]))));
+  presetList.filter(p => p.cat === U.cat && fits(p)).sort((a, b) => (a.sound[0] !== ch) - (b.sound[0] !== ch))
+    .forEach(p => pr.append(el("button", { class: p.name === cur ? "cur" : "", title: CHIPS[p.sound[0]], onclick: () => applyPreset(t, p) }, p.name, U.allChips ? el("i", {}, CHIP_SHORT[p.sound[0]]) : null)));
   // de fyra rattarna: ändrar alltid hela ljudet. Bara när du håller en ton (eller LÅS / Alt) ändras den tonen.
   const tgt = lockTarget();
   const sx = tgt >= 0 ? stepGet(t, U.pat, tgt) : null;
