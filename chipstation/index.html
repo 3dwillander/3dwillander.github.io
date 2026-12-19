@@ -115,6 +115,7 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 10
 .presets button { text-align: left; padding: 4px 7px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .presets button.cur { border-color: var(--c); color: var(--c); }
 .cats button.empty { opacity: .3; }
+.presets button.save { text-align: center; border-style: dashed; color: var(--dim); }
 .cats .allchips { margin-left: auto; font-size: 11px; }
 .presets button i { font-style: normal; color: var(--dim); font-size: 10px; margin-left: 4px; }
 .lockbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 11px; color: var(--dim); margin: 2px 0 6px; }
@@ -268,7 +269,8 @@ const KNOB_NAMES = [
   ["Färg", "Längd", "Rörelse", "Smäll"], ["Sampling", "Längd", "Start", "Pitch"]];
 const WAVE_NAMES = [null, null, ["Lång", "Kort (metall)"], null, ["Triangel", "Såg", "Puls", "Brus", "Såg+tri", "Puls+såg"],
   ["Bank A", "Bank B"], ["½", "1", "2", "3", "4", "5", "7", "√2 (metall)", "3,5 (klocka)"], null];
-const CATS = ["Bas", "Lead", "Arp", "Trummor", "Psy", "FX", "Keys"];
+const CATS = ["Bas", "Lead", "Arp", "Trummor", "Psy", "FX", "Keys", "★ Mina"];
+const CAT_MINE = 7;
 const SAMPLES = ["Kick", "Virvel", "Klapp", "Låg tom", "Hög tom", "Stängd hihat", "Öppen hihat", "Crash", "Kantslag", "Koskälla", "Zap", "Puka", "Orkesterslag", "Subdrop", "Ljus virvel", "Sunsoft-bas"];
 const SCALES = [["Kromatisk", 0xFFF], ["Moll", 0b010110101101], ["Dur", 0b101010110101], ["Frygisk", 0b010110101011],
   ["Harmonisk moll", 0b100110101101], ["Frygisk dominant", 0b010110110011], ["Dorisk", 0b011010101101],
@@ -891,6 +893,29 @@ function makeKnob({ label, get, set, min = 0, max = 127, fmt, color, def, locked
 
 // ==================== Ljudkortet ====================
 let presetList = [];
+// Egna ljud sparas i webbläsaren (localStorage), 32 byte per ljud
+const MINE_KEY = "chipstation-mina";
+function mineLoad() { try { return JSON.parse(localStorage.getItem(MINE_KEY) || "[]"); } catch (e) { return []; } }
+function mineStore(list) { try { localStorage.setItem(MINE_KEY, JSON.stringify(list)); } catch (e) { toast("Kunde inte spara i webbläsaren"); } }
+function mineToPresets() {
+  return mineLoad().map((m, j) => ({ name: m.name, cat: CAT_MINE, sound: Uint8Array.from(m.sound), user: true, j }));
+}
+function saveSound() {
+  const t = U.sel;
+  const def = trackName(t) || CHIPS[sound(t, SO.chip)];
+  const name = (prompt("Namn på ljudet:", def) || "").trim().slice(0, 20);
+  if (!name) return;
+  const list = mineLoad();
+  const snd = Array.from(mem().slice(tOff(t), tOff(t) + 32));
+  const i = list.findIndex(m => m.name === name);
+  if (i >= 0) { if (!confirm(`Det finns redan ett ljud som heter "${name}". Skriva över?`)) return; list[i].sound = snd; }
+  else list.push({ name, sound: snd });
+  mineStore(list); loadPresets(); setTrackName(t, name.slice(0, 11)); U.cat = CAT_MINE; renderAll(); toast(`Sparat under ★ Mina: ${name}`);
+}
+function deleteMine(p) {
+  if (!confirm(`Ta bort "${p.name}" från ★ Mina?`)) return;
+  const list = mineLoad(); list.splice(p.j, 1); mineStore(list); loadPresets(); renderSound();
+}
 function loadPresets() {
   presetList = [];
   const base = G.cs_presets(), n = G.cs_num_presets();
@@ -899,6 +924,7 @@ function loadPresets() {
     const z = b.indexOf(0);
     presetList.push({ name: new TextDecoder().decode(b.slice(0, z < 0 ? 15 : Math.min(z, 15))), cat: b[15], sound: b.slice(16, 48), i });
   }
+  presetList.push(...mineToPresets());
 }
 function applyPreset(t, p) {
   const o = tOff(t);
@@ -928,13 +954,21 @@ function renderSound() {
   // bara valt chip, om man inte slagit på "Alla chip"
   const fits = p => U.allChips || p.sound[0] === ch;
   const count = i => presetList.filter(p => p.cat === i && fits(p)).length;
-  if (!count(U.cat)) { const f = CATS.findIndex((_, i) => count(i)); if (f >= 0) U.cat = f; }
-  CATS.forEach((n, i) => { const c = count(i); cats.append(el("button", { class: (i === U.cat ? "on" : "") + (c ? "" : " empty"), disabled: !c, onclick: () => { U.cat = i; renderSound(); } }, n)); });
+  if (!count(U.cat) && U.cat !== CAT_MINE) { const f = CATS.findIndex((_, i) => count(i)); if (f >= 0) U.cat = f; }
+  CATS.forEach((n, i) => { const c = count(i) || (i === CAT_MINE ? 1 : 0); cats.append(el("button", { class: (i === U.cat ? "on" : "") + (c ? "" : " empty"), disabled: !c, onclick: () => { U.cat = i; renderSound(); } }, n)); });
   cats.append(el("button", { class: "allchips" + (U.allChips ? " on" : ""), title: "Visa ljud från alla chip, inte bara " + CHIPS[ch], onclick: () => { U.allChips = !U.allChips; renderSound(); } }, U.allChips ? "Alla chip ✓" : "Alla chip"));
   const pr = $("presets"); pr.textContent = "";
   const cur = curPresetName(t);
   presetList.filter(p => p.cat === U.cat && fits(p)).sort((a, b) => (a.sound[0] !== ch) - (b.sound[0] !== ch))
-    .forEach(p => pr.append(el("button", { class: p.name === cur ? "cur" : "", title: CHIPS[p.sound[0]], onclick: () => applyPreset(t, p) }, p.name, U.allChips ? el("i", {}, CHIP_SHORT[p.sound[0]]) : null)));
+    .forEach(p => {
+      const b = el("button", { class: p.name === cur ? "cur" : "", title: CHIPS[p.sound[0]] + (p.user ? " · högerklick = ta bort" : ""), onclick: () => applyPreset(t, p) },
+        p.name, U.allChips ? el("i", {}, CHIP_SHORT[p.sound[0]]) : null);
+      if (p.user) b.addEventListener("contextmenu", e => { e.preventDefault(); deleteMine(p); });
+      pr.append(b);
+    });
+  if (U.cat === CAT_MINE && !presetList.some(p => p.user && fits(p)))
+    pr.append(el("span", { class: "hint", style: "grid-column:1/-1;margin:0" }, U.allChips ? "Inga egna ljud än. Skruva fram ett ljud och tryck Spara ljud." : "Inga egna ljud för " + CHIPS[ch] + " än."));
+  pr.append(el("button", { class: "save", style: "grid-column:1/-1", onclick: saveSound, title: "Spara spårets ljud under ★ Mina" }, "💾 Spara ljud"));
   // de fyra rattarna: ändrar alltid hela ljudet. Bara när du håller en ton (eller LÅS / Alt) ändras den tonen.
   const tgt = lockTarget();
   const sx = tgt >= 0 ? stepGet(t, U.pat, tgt) : null;
