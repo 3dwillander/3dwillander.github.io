@@ -157,10 +157,35 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
 .menu button { text-align: left; }
 #start { position: fixed; inset: 0; background: #0d0d12ee; display: flex; align-items: center; justify-content: center; z-index: 40; flex-direction: column; gap: 14px; }
 #start button { font-size: 18px; padding: 14px 28px; background: var(--accent); border-color: var(--accent); color: #fff; }
+#soundView { display: grid; grid-template-columns: 250px minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; padding: 10px 12px; }
+.sv-canvas { width: 100%; height: 150px; display: block; background: #08080c; border-radius: 6px; border: 1px solid var(--line); touch-action: none; }
+#svEnv, #svFilt { height: 120px; cursor: grab; }
+.sv-tracks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 8px; }
+.sv-tracks button { font-size: 11px; padding: 4px 2px; border-color: color-mix(in srgb, var(--c) 50%, var(--line)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sv-tracks button.on { background: var(--c); color: #000; }
+.sv-presets { max-height: 360px; }
+.sv-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; align-items: center; }
+.sv-row button.on { background: var(--c); color: #000; border-color: var(--c); }
+.sv-row .lbl { color: var(--dim); font-size: 11px; margin-right: 4px; }
+.sv-btns16 { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-bottom: 8px; }
+.sv-btns16 button { font-size: 11px; padding: 5px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sv-btns16 button.on { background: var(--c); color: #000; border-color: var(--c); }
+.sv-thumbs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-bottom: 8px; }
+.sv-thumbs canvas { width: 100%; height: 42px; background: #08080c; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.sv-thumbs canvas.on { border-color: var(--c); box-shadow: 0 0 0 1px var(--c); }
+#svGb { width: 100%; height: 160px; display: block; background: #08080c; border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; touch-action: none; margin-bottom: 6px; }
+.sv-keys { display: flex; height: 92px; position: relative; user-select: none; touch-action: none; }
+.sv-keys .w { flex: 1; background: #e8e8f0; border: 1px solid #222; border-radius: 0 0 5px 5px; color: #555; font-size: 10px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; }
+.sv-keys .b { position: absolute; top: 0; height: 58%; background: #111; border: 1px solid #000; border-radius: 0 0 4px 4px; z-index: 2; }
+.sv-keys .hit { background: var(--c) !important; }
+.sv-info { color: var(--dim); font-size: 11px; margin: -2px 0 8px; line-height: 1.4; }
 @media (max-width: 1100px) {
   main { grid-template-columns: 220px minmax(0, 1fr); }
   #soundPanel { grid-column: 1 / -1; }
   #perfView { grid-template-columns: minmax(0, 1fr); }
+  #soundView { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #svSide { grid-column: 1 / -1; }
+  .sv-presets { max-height: 150px; }
 }
 @media (max-width: 760px) {
   main { grid-template-columns: minmax(0, 1fr); padding: 8px; }
@@ -176,6 +201,9 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   .pads { grid-template-columns: repeat(4, 1fr); }
   .mutes, .knobs.small.mixrow { grid-template-columns: repeat(4, 1fr); }
   #perfView { padding: 8px; }
+  #soundView { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+  .sv-btns16 { grid-template-columns: repeat(4, 1fr); }
+  .sv-thumbs { grid-template-columns: repeat(4, 1fr); }
   #songBox { margin: 0 8px 8px; }
   #scope { display: none; }
 }
@@ -184,7 +212,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
 <body>
 <header>
   <div class="logo">CHIP<b>STATION</b></div>
-  <div class="tabs"><button id="tabStep" class="on" title="Bygg mönster (Tab byter)">STEG</button><button id="tabPerf" title="Spela live (Tab byter)">PERFORMANCE</button></div>
+  <div class="tabs"><button id="tabStep" class="on" title="Bygg mönster (Tab byter)">STEG</button><button id="tabPerf" title="Spela live (Tab byter)">PERFORMANCE</button><button id="tabSound" title="Skulptera spårets ljud">LJUD</button></div>
   <button id="play" title="Spela / stoppa mönstret (mellanslag)">▶</button>
   <button id="rec" title="STEG: spela in det du spelar · PERFORMANCE: spela in arrangemanget till låten">● REC</button>
   <div class="num" id="tempoBox" title="Dra upp/ner eller använd hjulet"><span>BPM</span><b id="tempo">145</b></div>
@@ -220,6 +248,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
 
   <section class="panel" id="soundPanel">
     <h3 id="soundTitle">LJUD</h3>
+    <button class="small" id="openDesign" style="width:100%;margin-bottom:8px" title="Öppna LJUD-vyn för det här spåret">🎛 Skulptera ljudet</button>
     <div class="chips" id="chips"></div>
     <div class="cats" id="cats"></div>
     <div class="presets" id="presets"></div>
@@ -229,6 +258,39 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
     <div class="mix knobs small" id="mixKnobs"></div>
   </section>
 </main>
+
+<div id="soundView" class="hidden">
+  <section class="panel sv-side" id="svSide">
+    <h3 id="svTitle">LJUD</h3>
+    <div class="sv-tracks" id="svTracks"></div>
+    <div class="chips" id="svChips"></div>
+    <div class="cats" id="svCats"></div>
+    <div class="presets sv-presets" id="svPresets"></div>
+  </section>
+  <section class="panel sv-main" id="svMain">
+    <h3>VÅGFORM <span class="spacer"></span><span id="svNote" style="font-weight:400"></span></h3>
+    <canvas id="svScope" class="sv-canvas"></canvas>
+    <div class="knobs" id="svMacros"></div>
+    <h3 id="svChipTitle" style="margin-top:12px">CHIP</h3>
+    <div id="svChip"></div>
+    <h3 style="margin-top:12px">PROVSPELA <span class="spacer"></span><span style="font-weight:400">tangenterna Z–M fungerar också</span></h3>
+    <div class="sv-keys" id="svKeys"></div>
+  </section>
+  <section class="panel sv-right" id="svRight">
+    <h3>ENVELOPE <span class="spacer"></span><span style="font-weight:400">dra i punkterna</span></h3>
+    <canvas id="svEnv" class="sv-canvas"></canvas>
+    <div class="knobs small" id="svEnvK"></div>
+    <h3 style="margin-top:12px">FILTER <span class="spacer"></span><span style="font-weight:400">dra: sidled = cutoff, upp = resonans</span></h3>
+    <div class="tools" id="svFType"></div>
+    <canvas id="svFilt" class="sv-canvas"></canvas>
+    <div class="knobs small" id="svFiltK"></div>
+    <h3 style="margin-top:12px">RÖRELSE</h3>
+    <div class="knobs small" id="svModK"></div>
+    <div class="tools" id="svArp" style="margin-top:6px"></div>
+    <h3 style="margin-top:12px">NIVÅ</h3>
+    <div class="knobs small" id="svLvlK"></div>
+  </section>
+</div>
 
 <div id="perfView" class="hidden">
   <section class="panel">
@@ -284,6 +346,8 @@ const PERF_KEYS = "qwertyuiasdfghjk";
 const ARPS = ["Av", "Oktav", "Kvint", "Dur", "Moll", "Sus", "Maj7", "Moll7", "Dim", "Psy", "2 oktaver", "Ner"];
 const DELAY_T = ["1/16", "1/8", "3/16", "1/4", "3/8"];
 const tc = t => `var(--t${t})`;
+// riktig färgkod för canvas (som inte förstår CSS-variabler)
+const tcHex = t => getComputedStyle(document.documentElement).getPropertyValue(`--t${t}`).trim() || "#ff4d6d";
 const TCOL = ["#ff4d6d", "#ff9f1c", "#ffd60a", "#2ec4b6", "#4cc9f0", "#a78bfa", "#f472b6", "#9ef01a"];
 
 // Layout (kontrolleras mot motorn vid start)
@@ -941,23 +1005,20 @@ function curPresetName(t) {
   const p = presetList.find(q => q.sound.every((v, i) => v === snd[i] || (i >= 2 && i < 6)));
   return p ? p.name : null;
 }
-function renderSound() {
-  const t = U.sel, ch = sound(t, SO.chip), col = tc(t);
-  $("soundPanel").style.setProperty("--c", col);
-  $("soundTitle").textContent = "";
-  $("soundTitle").append(el("span", { style: `color:${col}` }, `${t + 1} ${trackName(t).toUpperCase()}`), " · " + CHIPS[ch].toUpperCase());
+function renderPicker(t, chips, cats, pr) {
+  const ch = sound(t, SO.chip);
   // chip
-  const chips = $("chips"); chips.textContent = "";
+  chips.textContent = "";
   CHIPS.forEach((n, i) => chips.append(el("button", { class: i === ch ? "on" : "", onclick: () => { sound(t, SO.chip, i); if (i === 4 && !sound(t, SO.filter)) sound(t, SO.filter, 1); renderAll(); audition(t, { note: (defaultOct(t) + 1) * 12 + 12 + proj(PO.root), vel: 110 }); } }, n)));
   // kategorier och ljudkort
-  const cats = $("cats"); cats.textContent = "";
+  cats.textContent = "";
   // bara valt chip, om man inte slagit på "Alla chip"
   const fits = p => U.allChips || p.sound[0] === ch;
   const count = i => presetList.filter(p => p.cat === i && fits(p)).length;
   if (!count(U.cat) && U.cat !== CAT_MINE) { const f = CATS.findIndex((_, i) => count(i)); if (f >= 0) U.cat = f; }
-  CATS.forEach((n, i) => { const c = count(i) || (i === CAT_MINE ? 1 : 0); cats.append(el("button", { class: (i === U.cat ? "on" : "") + (c ? "" : " empty"), disabled: !c, onclick: () => { U.cat = i; renderSound(); } }, n)); });
-  cats.append(el("button", { class: "allchips" + (U.allChips ? " on" : ""), title: "Visa ljud från alla chip, inte bara " + CHIPS[ch], onclick: () => { U.allChips = !U.allChips; renderSound(); } }, U.allChips ? "Alla chip ✓" : "Alla chip"));
-  const pr = $("presets"); pr.textContent = "";
+  CATS.forEach((n, i) => { const c = count(i) || (i === CAT_MINE ? 1 : 0); cats.append(el("button", { class: (i === U.cat ? "on" : "") + (c ? "" : " empty"), disabled: !c, onclick: () => { U.cat = i; rerenderSound(); } }, n)); });
+  cats.append(el("button", { class: "allchips" + (U.allChips ? " on" : ""), title: "Visa ljud från alla chip, inte bara " + CHIPS[ch], onclick: () => { U.allChips = !U.allChips; rerenderSound(); } }, U.allChips ? "Alla chip ✓" : "Alla chip"));
+  pr.textContent = "";
   const cur = curPresetName(t);
   presetList.filter(p => p.cat === U.cat && fits(p)).sort((a, b) => (a.sound[0] !== ch) - (b.sound[0] !== ch))
     .forEach(p => {
@@ -969,6 +1030,14 @@ function renderSound() {
   if (U.cat === CAT_MINE && !presetList.some(p => p.user && fits(p)))
     pr.append(el("span", { class: "hint", style: "grid-column:1/-1;margin:0" }, U.allChips ? "Inga egna ljud än. Skruva fram ett ljud och tryck Spara ljud." : "Inga egna ljud för " + CHIPS[ch] + " än."));
   pr.append(el("button", { class: "save", style: "grid-column:1/-1", onclick: saveSound, title: "Spara spårets ljud under ★ Mina" }, "💾 Spara ljud"));
+}
+const rerenderSound = () => U.mode === "sound" ? renderSoundView() : renderSound();
+function renderSound() {
+  const t = U.sel, ch = sound(t, SO.chip), col = tc(t);
+  $("soundPanel").style.setProperty("--c", col);
+  $("soundTitle").textContent = "";
+  $("soundTitle").append(el("span", { style: `color:${col}` }, `${t + 1} ${trackName(t).toUpperCase()}`), " · " + CHIPS[ch].toUpperCase());
+  renderPicker(t, $("chips"), $("cats"), $("presets"));
   // de fyra rattarna: ändrar alltid hela ljudet. Bara när du håller en ton (eller LÅS / Alt) ändras den tonen.
   const tgt = lockTarget();
   const sx = tgt >= 0 ? stepGet(t, U.pat, tgt) : null;
@@ -1150,8 +1219,8 @@ function renderTrackFx(t) {
 }
 function setMode(m) {
   U.mode = m;
-  $("tabStep").classList.toggle("on", m === "step"); $("tabPerf").classList.toggle("on", m === "perf");
-  $("stepView").classList.toggle("hidden", m !== "step"); $("perfView").classList.toggle("hidden", m !== "perf");
+  $("tabStep").classList.toggle("on", m === "step"); $("tabPerf").classList.toggle("on", m === "perf"); $("tabSound").classList.toggle("on", m === "sound");
+  $("stepView").classList.toggle("hidden", m !== "step"); $("perfView").classList.toggle("hidden", m !== "perf"); $("soundView").classList.toggle("hidden", m !== "sound");
   if (U.rec) toggleRec();
   renderAll();
 }
@@ -1181,6 +1250,7 @@ function dragNum(boxId, f, min, max) {
 function renderAll() {
   renderPatterns(); renderSong();
   if (U.mode === "step") { renderTracks(); renderTools(); renderGrid(); renderPads(); renderInspector(); renderSound(); }
+  else if (U.mode === "sound") renderSoundView();
   else { renderMutes(); renderFx(); }
 }
 
@@ -1256,7 +1326,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Alt" && !U.lockKey && U.mode === "step") { e.preventDefault(); U.lockKey = true; renderSound(); return; }
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.metaKey || e.ctrlKey) return;
   const k = e.key.toLowerCase();
-  if (k === "tab") { e.preventDefault(); setMode(U.mode === "step" ? "perf" : "step"); return; }
+  if (k === "tab") { e.preventDefault(); setMode(U.mode === "perf" ? "step" : "perf"); return; }
   if (e.repeat) { if (k in PIANO || PERF_KEYS.includes(k)) e.preventDefault(); return; }
   if (k === " ") { e.preventDefault(); togglePlay(); return; }
   if (U.mode === "perf") {
@@ -1268,6 +1338,7 @@ document.addEventListener("keydown", e => {
     if (pz >= 0) { choosePattern(pz + (e.shiftKey ? 8 : 0)); return; }
     return;
   }
+  if (U.mode === "sound" && /^[1-8]$/.test(k)) { selectTrack(+k - 1); return; }
   if (/^[1-8]$/.test(k)) { choosePattern(+k - 1 + (e.shiftKey ? 8 : 0)); return; }
   if (k === "arrowup" || k === "arrowdown") { e.preventDefault(); selectTrack((U.sel + (k === "arrowup" ? 7 : 1)) % 8); return; }
   if (k in PIANO) {
@@ -1275,6 +1346,7 @@ document.addEventListener("keydown", e => {
     const t = U.sel, root = proj(PO.root), oct = U.oct[t] ?? defaultOct(t);
     const note = (oct + 1) * 12 + root + PIANO[k] + (gridDrumView() ? 12 : 0);
     held.set(k, note); playKey(t, note);
+    if (U.mode === "sound") { SV.note = note; SV.noteSet = true; svSchedule(); }
   }
 });
 document.addEventListener("keyup", e => {
@@ -1425,6 +1497,389 @@ function zip(files) {
   return out;
 }
 
+// ==================== LJUD-vyn: skulptera spårets ljud ====================
+// Förhandsvisningen räknas fram av en egen kopia av motorn (samma kod som spelar),
+// så vågform och envelope visar exakt vad du hör.
+const SV = { note: 60, noteSet: false, pending: 0, env: null, envView: null, drag: null, gbDraw: null, thumbs: null };
+let PV = null, PVloading = null;
+function previewReady() {
+  if (PV) return true;
+  if (!PVloading) PVloading = WebAssembly.instantiate(wasmModule, WASI).then(r => { const i = r.exports || r.instance.exports; i._initialize(); i.cs_init(44100); PV = i; svSchedule(); });
+  return false;
+}
+const k01v = v => v / 127;
+function svNoteFor(t) { return isDrum(t) ? drumNote(t) : (defaultOct(t) + 1) * 12 + 12 + proj(PO.root); }
+function previewRender(t, gate, total, patch) {
+  const P = PV, sr = 44100, pm = new Uint8Array(P.memory.buffer), base = P.cs_project();
+  pm.set(mem().subarray(L.proj, L.proj + L.size), base);
+  for (let u = 0; u < TRACKS; u++) pm[base + tOff(u) - L.proj + TO.mute] = u === t ? 0 : 1;
+  const to = base + tOff(t) - L.proj;
+  pm[to + TO.delay] = 0; pm[to + TO.reverb] = 0; pm[to + TO.volume] = 100; pm[to + TO.pan] = 64; pm[to + TO.filter] = 0;
+  pm[base + PO.crush] = 0; pm[base + PO.djFilter] = 64; pm[base + PO.volume] = 100;
+  if (patch) for (const [f, v] of patch) pm[to + f] = v & 255;
+  P.cs_reset(); P.cs_solo(0);
+  const n0 = SV.note;
+  P.cs_note_on(t, n0, 110);
+  const N = Math.round(total * sr), G1 = Math.round(gate * sr), out = new Float32Array(N);
+  let off = false;
+  for (let i = 0; i < N;) {
+    if (!off && i >= G1) { P.cs_note_off(t, n0); off = true; }
+    const n = Math.min(1024, (off ? N : G1) - i);
+    const buf = new Float32Array(P.memory.buffer, P.cs_render(n), n * 2);
+    for (let k = 0; k < n; k++) out[i + k] = (buf[2 * k] + buf[2 * k + 1]) * 0.5;
+    i += n;
+  }
+  P.cs_reset();
+  return out;
+}
+// envelopens tider, samma formler som motorn (CsVoice.h)
+function envTimes(t) {
+  const a = k01v(sound(t, SO.attack)), len = k01v(knob(t, 1)), r = k01v(sound(t, SO.release));
+  const att = 0.0005 + a * a * 2.0;
+  const decTc = (0.004 + len * len * 3.0) * 0.3;
+  const relTc = (0.004 + r * r * 3.0) * (0.3 + 1.4 * len) * 0.3;
+  return { att, decTc, relTc, sus: k01v(sound(t, SO.sustain)), len };
+}
+function svSchedule() { if (SV.pending) return; SV.pending = requestAnimationFrame(() => { SV.pending = 0; svPreview(); }); }
+function svChanged() { svSchedule(); drawFilter(); }
+function canvasCtx(c) {
+  const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const w = Math.max(10, Math.round(r.width * d)), h = Math.max(10, Math.round(r.height * d));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); return { g, w, h, d };
+}
+function svPreview() {
+  if (U.mode !== "sound") return;
+  if (!previewReady()) return;
+  const t = U.sel, sr = 44100, et = envTimes(t);
+  // fönstret för envelopen fryses medan man drar i den
+  let view = SV.drag && SV.drag.kind === "env" ? SV.envView : null;
+  if (!view) {
+    const gate = clamp(et.att + 3 * et.decTc + 0.25, 0.25, 2.2);
+    const total = clamp(gate + 3 * et.relTc + 0.15, 0.8, 4.5);
+    view = { gate, total }; SV.envView = view;
+  }
+  const out = previewRender(t, view.gate, view.total);
+  SV.env = out;
+  drawScopeSV(out, t, et);
+  drawEnv(out, t, et, view);
+  $("svNote").textContent = "ton " + noteName(SV.note);
+}
+function drawScopeSV(out, t, et) {
+  const c = $("svScope"); if (!c) return;
+  const { g, w, h } = canvasCtx(c), sr = 44100, ch = sound(t, SO.chip);
+  g.fillStyle = "#08080c"; g.fillRect(0, 0, w, h);
+  g.strokeStyle = "#1c1c28"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+  const hz = 440 * Math.pow(2, (SV.note + sound(t, SO.octave) * 12 - 69) / 12);
+  const noisy = ch === 2 || ch === 7;
+  const win = noisy ? 1400 : clamp(Math.round(3 * sr / hz), 120, 4000);
+  let st = Math.round(clamp(Math.max(0.04, et.att + 0.01), 0, 0.5) * sr);
+  if (!noisy) { for (let i = st; i < st + win && i < out.length - 1; i++) if (out[i] <= 0 && out[i + 1] > 0) { st = i; break; } }
+  let pk = 0.02; for (let i = st; i < st + win && i < out.length; i++) pk = Math.max(pk, Math.abs(out[i]));
+  g.strokeStyle = tcHex(t); g.lineWidth = 2 * (window.devicePixelRatio || 1); g.beginPath();
+  for (let x = 0; x < w; x++) {
+    const i = st + Math.floor(x / w * win); const v = i < out.length ? out[i] / pk : 0;
+    const y = h / 2 - v * h * 0.42; x ? g.lineTo(x, y) : g.moveTo(x, y);
+  }
+  g.stroke();
+  g.fillStyle = "#8a8aa0"; g.font = `${11 * (window.devicePixelRatio || 1)}px monospace`;
+  g.fillText(noisy ? "≈30 ms" : "3 perioder", 6, 14 * (window.devicePixelRatio || 1));
+}
+// sqrt-tidsaxel så att korta attacker syns
+const envX = (tm, view, w) => Math.sqrt(clamp(tm / view.total, 0, 1)) * w;
+const envT = (x, view, w) => Math.pow(clamp(x / w, 0, 1), 2) * view.total;
+function envHandles(t, et, view, w, h) {
+  const pad = 10 * (window.devicePixelRatio || 1), top = pad, bot = h - pad, H = bot - top;
+  const tD = et.att + 3 * et.decTc, tR = view.gate + 3 * et.relTc;
+  return {
+    A: { x: envX(et.att, view, w), y: top },
+    D: { x: envX(Math.min(tD, view.gate), view, w), y: bot - et.sus * H },
+    S: { x: (envX(Math.min(tD, view.gate), view, w) + envX(view.gate, view, w)) / 2, y: bot - et.sus * H },
+    R: { x: envX(Math.min(tR, view.total), view, w), y: bot },
+    top, bot, H,
+  };
+}
+function drawEnv(out, t, et, view) {
+  const c = $("svEnv"); if (!c) return;
+  const { g, w, h, d } = canvasCtx(c), sr = 44100;
+  g.fillStyle = "#08080c"; g.fillRect(0, 0, w, h);
+  const hd = envHandles(t, et, view, w, h);
+  // det man faktiskt hör: toppnivå per kolumn
+  let pk = 0.02; for (let i = 0; i < out.length; i++) pk = Math.max(pk, Math.abs(out[i]));
+  g.fillStyle = tcHex(t) + "55";
+  g.beginPath(); g.moveTo(0, hd.bot);
+  for (let x = 0; x < w; x++) {
+    const i0 = Math.floor(envT(x, view, w) * sr), i1 = Math.max(i0 + 1, Math.floor(envT(x + 1, view, w) * sr));
+    let m = 0; for (let i = i0; i < i1 && i < out.length; i++) m = Math.max(m, Math.abs(out[i]));
+    g.lineTo(x, hd.bot - m / pk * hd.H);
+  }
+  g.lineTo(w, hd.bot); g.closePath(); g.fill();
+  // grind av
+  const gx = envX(view.gate, view, w);
+  g.strokeStyle = "#4a4a5e"; g.setLineDash([4 * d, 4 * d]); g.beginPath(); g.moveTo(gx, 0); g.lineTo(gx, h); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "#8a8aa0"; g.font = `${10 * d}px monospace`; g.fillText("släpp", gx + 4 * d, h - 4 * d);
+  // envelopens form
+  g.strokeStyle = "#e8e8f0"; g.lineWidth = 1.5 * d; g.beginPath();
+  g.moveTo(0, hd.bot); g.lineTo(hd.A.x, hd.A.y); g.lineTo(hd.D.x, hd.D.y); g.lineTo(gx, hd.D.y); g.lineTo(hd.R.x, hd.R.y); g.stroke();
+  for (const [k, p] of Object.entries({ A: hd.A, D: hd.D, S: hd.S, R: hd.R })) {
+    g.fillStyle = SV.drag && SV.drag.h === k ? tcHex(t) : "#e8e8f0";
+    g.beginPath(); g.arc(p.x, p.y, 5 * d, 0, 7); g.fill();
+    g.fillStyle = "#8a8aa0"; g.fillText(k, p.x + 7 * d, p.y + (k === "R" ? -6 : 12) * d);
+  }
+}
+function envPointer(e, kind) {
+  const c = $("svEnv"), t = U.sel, r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const x = (e.clientX - r.left) * d, y = (e.clientY - r.top) * d, w = c.width, h = c.height;
+  const view = SV.envView; if (!view) return;
+  const et = envTimes(t), hd = envHandles(t, et, view, w, h);
+  if (kind === "down") {
+    let best = null, bd = 1e9;
+    for (const k of ["A", "D", "S", "R"]) { const p = hd[k]; const dd = Math.hypot(p.x - x, p.y - y); if (dd < bd) { bd = dd; best = k; } }
+    if (bd > 40 * d) return;
+    SV.drag = { kind: "env", h: best }; c.setPointerCapture(e.pointerId); startAudio(); return;
+  }
+  if (!SV.drag || SV.drag.kind !== "env") return;
+  const tm = envT(x, view, w);
+  const setv = (f, v) => sound(t, f, clamp(Math.round(v), 0, 127));
+  if (SV.drag.h === "A") setv(SO.attack, Math.sqrt(Math.max(0, (tm - 0.0005) / 2)) * 127);
+  if (SV.drag.h === "D") { const dec = Math.max(0, tm - et.att) / 3 / 0.3; knob(t, 1, clamp(Math.round(Math.sqrt(Math.max(0, (dec - 0.004) / 3)) * 127), 0, 127)); }
+  if (SV.drag.h === "S" || SV.drag.h === "D") { if (SV.drag.h === "S" || Math.abs(y - hd.D.y) > 6 * d) setv(SO.sustain, (hd.bot - y) / hd.H * 127); }
+  if (SV.drag.h === "R") { const rel = Math.max(0, tm - view.gate) / 3 / 0.3 / (0.3 + 1.4 * et.len); setv(SO.release, Math.sqrt(Math.max(0, (rel - 0.004) / 3)) * 127); }
+  svKnobsRedraw(); svSchedule();
+}
+// ---------- filter ----------
+function filterState(t) {
+  const ch = sound(t, SO.chip);
+  let mode = sound(t, SO.filter); if (ch === 4 && !mode) mode = 1;
+  const cut = ch === 4 ? knob(t, 0) : sound(t, SO.cutoff);
+  return { ch, mode, cut, reso: sound(t, SO.reso) };
+}
+function drawFilter() {
+  const c = $("svFilt"); if (!c || U.mode !== "sound") return;
+  const t = U.sel, { g, w, h, d } = canvasCtx(c), f = filterState(t);
+  g.fillStyle = "#08080c"; g.fillRect(0, 0, w, h);
+  const fx = hz => Math.log(hz / 20) / Math.log(1000) * w;
+  g.strokeStyle = "#1c1c28"; g.lineWidth = 1; g.font = `${10 * d}px monospace`; g.fillStyle = "#4a4a5e";
+  for (const hz of [50, 100, 500, 1000, 5000, 10000]) { const x = fx(hz); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(hz >= 1000 ? hz / 1000 + "k" : hz, x + 2 * d, h - 3 * d); }
+  const dbY = db => h * 0.3 - db / 36 * h * 0.6;
+  g.beginPath(); g.moveTo(0, dbY(0)); g.lineTo(w, dbY(0)); g.stroke();
+  const fc = 30 * Math.pow(600, f.cut / 127), k = 2 - 1.95 * f.reso / 127;
+  g.strokeStyle = f.mode ? tcHex(t) : "#4a4a5e"; g.lineWidth = 2 * d; g.beginPath();
+  for (let x = 0; x <= w; x += 2) {
+    const hz = 20 * Math.pow(1000, x / w), wr = hz / fc, den = Math.hypot(1 - wr * wr, k * wr);
+    const mag = !f.mode ? 1 : f.mode === 1 ? 1 / den : f.mode === 2 ? wr / den : wr * wr / den;
+    const y = clamp(dbY(20 * Math.log10(Math.max(mag, 1e-4))), 0, h);
+    x ? g.lineTo(x, y) : g.moveTo(x, y);
+  }
+  g.stroke();
+  g.fillStyle = "#8a8aa0";
+  g.fillText(f.mode ? `${["", "Lågpass", "Bandpass", "Högpass"][f.mode]} · ${fc < 1000 ? Math.round(fc) + " Hz" : (fc / 1000).toFixed(1) + " kHz"} · reso ${f.reso}` : "Filtret är av – välj typ ovanför", 6 * d, 13 * d);
+}
+function filtPointer(e, kind) {
+  const c = $("svFilt"), t = U.sel, r = c.getBoundingClientRect();
+  if (kind === "down") { SV.drag = { kind: "filt", x: e.clientX, y: e.clientY, cut: filterState(t).cut, reso: sound(t, SO.reso) }; c.setPointerCapture(e.pointerId); startAudio();
+    if (!filterState(t).mode) { sound(t, SO.filter, 1); svBuildFilterType(t); } return; }
+  if (!SV.drag || SV.drag.kind !== "filt") return;
+  const cut = clamp(Math.round(SV.drag.cut + (e.clientX - SV.drag.x) / r.width * 127), 0, 127);
+  const reso = clamp(Math.round(SV.drag.reso + (SV.drag.y - e.clientY) / r.height * 127), 0, 127);
+  if (sound(t, SO.chip) === 4) knob(t, 0, cut); else sound(t, SO.cutoff, cut);
+  sound(t, SO.reso, reso);
+  drawFilter(); svKnobsRedraw(); svSchedule();
+}
+function svBuildFilterType(t) {
+  const box = $("svFType"); box.textContent = "";
+  const ch = sound(t, SO.chip), cur = filterState(t).mode;
+  const seg = el("div", { class: "seg" }, ["Av", "Lågpass", "Bandpass", "Högpass"].map((n, i) =>
+    el("button", { class: i === cur ? "on" : "", disabled: ch === 4 && i === 0, onclick: () => { sound(t, SO.filter, i); svBuildFilterType(t); svChanged(); } }, n)));
+  box.append(seg);
+  if (ch === 4) box.append(el("span", { class: "lbl", style: "color:var(--dim);font-size:11px" }, "SID: Filter-vredet är cutoff"));
+}
+// ---------- rattar ----------
+let svKnobs = [];
+function svKnob(box, label, get, set, opts = {}) {
+  const k = makeKnob({ label, color: tc(U.sel), get, set: v => { set(v); svChanged(); }, ...opts });
+  svKnobs.push(k); box.append(k); return k;
+}
+function svKnobsRedraw() { for (const k of svKnobs) k.redraw && k.redraw(); }
+const sk = (box, label, f, opts) => svKnob(box, label, () => sound(U.sel, f), v => sound(U.sel, f, v), opts);
+const kk = (box, label, i, opts) => svKnob(box, label, () => knob(U.sel, i), v => knob(U.sel, i, v), opts);
+// ---------- chipens egna delar ----------
+function svButtons(box, cls, items, isOn, onPick) {
+  const row = el("div", { class: cls });
+  items.forEach((n, i) => row.append(el("button", { class: isOn(i) ? "on" : "", onclick: () => { onPick(i); renderSoundView(); svChanged(); } }, n)));
+  box.append(row); return row;
+}
+function svToggle(box, label, f) {
+  const t = U.sel;
+  box.append(el("label", { class: "lbl", style: "display:inline-flex;gap:6px;align-items:center;font-size:12px;margin:2px 0 8px" },
+    el("input", { type: "checkbox", checked: !!sound(t, f), onchange: e => { sound(t, f, e.target.checked ? 1 : 0); svChanged(); } }), label));
+}
+function svChipSection(t, ch, box) {
+  box.textContent = ""; box.style.setProperty("--c", tc(t));
+  const info = s => box.append(el("div", { class: "sv-info" }, s));
+  const kn = el("div", { class: "knobs small" });
+  if (ch === 0) { // NES puls
+    info("Två pulskanaler som på NES. Pulsbredden ger färgen: smal = tunn och nasal, 50 % = ihålig fyrkant.");
+    const duty = knob(t, 0), opts = [["12,5 %", 26], ["25 %", 59], ["37,5 %", 92], ["50 %", 127]];
+    svButtons(box, "sv-row", opts.map(o => o[0]), i => Math.abs(duty - opts[i][1]) < 8, i => knob(t, 0, opts[i][1]));
+    box.append(kn); sk(kn, "Detune (2 osc)", SO.detune, { min: -50, max: 50, def: 0 }); sk(kn, "LFO-fart (PWM)", SO.lfo);
+    svToggle(box, "16 volymsteg som på riktiga chippet", SO.stepped);
+  } else if (ch === 1) { // triangel
+    info("NES-triangeln: 4-bitars trappsteg, ingen volym på riktigt chip. Bra för bas och kick. Skärpa förstärker kanterna.");
+    box.append(kn); sk(kn, "LFO-fart", SO.lfo); sk(kn, "Glid", SO.glide);
+    svToggle(box, "16 volymsteg som på riktiga chippet", SO.stepped);
+  } else if (ch === 2) { // brus
+    info("NES-bruset har 16 tonhöjder. Kort läge ger metalliska, tonade ljud (93-stegs LFSR).");
+    svButtons(box, "sv-row", ["Långt brus", "Kort (metall)"], i => (sound(t, SO.wave) & 1) === i, i => sound(t, SO.wave, i));
+    const cur = 15 - Math.round(knob(t, 0) / 127 * 15);
+    svButtons(box, "sv-btns16", Array.from({ length: 16 }, (_, i) => i === 0 ? "0 ljus" : i === 15 ? "15 mörk" : String(i)), i => i === cur, i => knob(t, 0, Math.round((15 - i) / 15 * 127)));
+    box.append(kn); sk(kn, "LFO-fart (svaj)", SO.lfo);
+    svToggle(box, "16 volymsteg som på riktiga chippet", SO.stepped);
+  } else if (ch === 3) { // Game Boy
+    info("Game Boy-kanalen spelar en egen vågform: 32 steg × 16 nivåer. Välj våg 1–8 och rita med musen eller fingret. Vågorna delas av hela projektet.");
+    const wv = Math.floor(knob(t, 0) / 127 * 7.99);
+    svButtons(box, "sv-btns16", Array.from({ length: 8 }, (_, i) => "Våg " + (i + 1)), i => i === wv, i => knob(t, 0, i * 16 + 8));
+    const cv = el("canvas", { id: "svGb" }); box.append(cv);
+    const shapes = [["Sinus", i => 7.5 + 7.5 * Math.sin(i / 32 * 2 * Math.PI)], ["Triangel", i => i < 16 ? i : 31 - i], ["Såg", i => i / 2], ["Fyrkant", i => i < 16 ? 15 : 0],
+      ["Puls 25 %", i => i < 8 ? 15 : 0], ["Slump", () => Math.random() * 16], ["Mjuka", null], ["Invertera", null], ["Halva", null]];
+    const row = el("div", { class: "sv-row" }); box.append(row);
+    shapes.forEach(([n, fn]) => row.append(el("button", { onclick: () => {
+      const o = L.proj + L.gb + wv * 32, m = mem(), old = Array.from(m.slice(o, o + 32));
+      for (let i = 0; i < 32; i++) {
+        let v = fn ? fn(i) : n === "Mjuka" ? (old[(i + 31) % 32] + 2 * old[i] + old[(i + 1) % 32]) / 4 : n === "Invertera" ? 15 - old[i] : 7.5 + (old[i] - 7.5) / 2;
+        m[o + i] = clamp(Math.round(v), 0, 15);
+      }
+      sync(o, 32); drawGb(); svChanged();
+    } }, n)));
+    cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); SV.gbDraw = { last: -1 }; gbPaint(e); startAudio(); });
+    cv.addEventListener("pointermove", e => { if (SV.gbDraw) gbPaint(e); });
+    cv.addEventListener("pointerup", () => { SV.gbDraw = null; svChanged(); });
+    requestAnimationFrame(drawGb);
+    box.append(kn); sk(kn, "LFO-fart", SO.lfo); sk(kn, "Glid", SO.glide);
+    svToggle(box, "16 volymsteg som på riktiga chippet", SO.stepped);
+  } else if (ch === 4) { // SID
+    info("C64:ans SID: välj vågform (eller kombination), ringmodulering och ett riktigt resonansfilter. Filter-vredet är cutoff, Filtersmäll öppnar filtret vid varje ton.");
+    svButtons(box, "sv-row", WAVE_NAMES[4], i => sound(t, SO.wave) % 6 === i, i => sound(t, SO.wave, i));
+    box.append(kn); sk(kn, "Ringmod", SO.ring); sk(kn, "Reso", SO.reso); sk(kn, "LFO-fart (svep)", SO.lfo);
+  } else if (ch === 5) { // wavetable
+    info("Wavetable: 8 vågor i rad per bank. Position väljer var i tabellen du är, Svep rör sig fram och tillbaka med LFO:n. Klicka på en våg för att hoppa dit.");
+    svButtons(box, "sv-row", WAVE_NAMES[5], i => (sound(t, SO.wave) & 1) === i, i => { sound(t, SO.wave, i); SV.thumbs = null; });
+    const th = el("div", { class: "sv-thumbs" }); box.append(th);
+    const pos = Math.round(knob(t, 0) / 127 * 7);
+    for (let i = 0; i < 8; i++) { const c = el("canvas", { class: i === pos ? "on" : "", title: "Position " + (i + 1), onclick: () => { knob(t, 0, Math.round(i / 7 * 127)); renderSoundView(); svChanged(); } }); th.append(c); }
+    requestAnimationFrame(() => drawThumbs(t));
+    box.append(kn); sk(kn, "LFO-fart (svep)", SO.lfo);
+  } else if (ch === 6) { // FM
+    info("2-operator FM: modulatorn går på ett förhållande till tonen. Heltal låter harmoniskt, √2 och 3,5 ger metall och klockor. Färg = hur mycket modulering, Återkoppling gör den rivig.");
+    svButtons(box, "sv-btns16", WAVE_NAMES[6], i => sound(t, SO.wave) % 9 === i, i => sound(t, SO.wave, i));
+    box.append(kn); sk(kn, "Återkoppling", SO.ring); sk(kn, "LFO-fart (rörelse)", SO.lfo);
+  } else { // sampling
+    info("Inbyggda NES-samplingar (1-bit DPCM). Start hoppar in i samplingen, Pitch gör den lägre vid varje slag. Oktav byter tonhöjd.");
+    const cur = Math.floor(knob(t, 0) / 127 * 15.99);
+    svButtons(box, "sv-btns16", SAMPLES, i => i === cur, i => knob(t, 0, i * 8 + 4));
+    box.append(kn); sk(kn, "Oktav", SO.octave, { min: -3, max: 3, def: 0 }); sk(kn, "Crush", SO.crush);
+  }
+}
+function gbPaint(e) {
+  const cv = $("svGb"), r = cv.getBoundingClientRect(), t = U.sel;
+  const wv = Math.floor(knob(t, 0) / 127 * 7.99);
+  const i = clamp(Math.floor((e.clientX - r.left) / r.width * 32), 0, 31);
+  const v = clamp(15 - Math.floor((e.clientY - r.top) / r.height * 16), 0, 15);
+  const o = L.proj + L.gb + wv * 32;
+  const from = SV.gbDraw.last >= 0 ? SV.gbDraw.last : i;
+  const a = Math.min(from, i), b = Math.max(from, i);
+  for (let j = a; j <= b; j++) mem()[o + j] = v;
+  SV.gbDraw.last = i;
+  sync(o + a, b - a + 1); drawGb(); svSchedule();
+}
+function drawGb() {
+  const cv = $("svGb"); if (!cv) return;
+  const t = U.sel, { g, w, h } = canvasCtx(cv), wv = Math.floor(knob(t, 0) / 127 * 7.99), o = L.proj + L.gb + wv * 32, m = mem();
+  g.fillStyle = "#08080c"; g.fillRect(0, 0, w, h);
+  g.strokeStyle = "#16161e"; g.lineWidth = 1;
+  for (let i = 0; i <= 32; i++) { const x = i / 32 * w; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+  for (let j = 0; j <= 16; j++) { const y = j / 16 * h; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+  g.fillStyle = tcHex(t);
+  for (let i = 0; i < 32; i++) { const v = m[o + i]; const y = (15 - v) / 16 * h; g.fillRect(i / 32 * w + 1, y + 1, w / 32 - 2, h / 16 - 2); g.globalAlpha = 0.25; g.fillRect(i / 32 * w + 1, y + h / 16, w / 32 - 2, h - y - h / 16); g.globalAlpha = 1; }
+}
+function drawThumbs(t) {
+  if (!previewReady()) { setTimeout(() => drawThumbs(t), 60); return; }
+  const cvs = document.querySelectorAll(".sv-thumbs canvas"); if (!cvs.length) return;
+  const sr = 44100, hz = 440 * Math.pow(2, (SV.note + sound(t, SO.octave) * 12 - 69) / 12), per = Math.round(sr / hz);
+  cvs.forEach((c, i) => {
+    const out = previewRender(t, 0.08, 0.08, [[SO.k, Math.round(i / 7 * 127)], [SO.k + 2, 0], [SO.attack, 0], [SO.vib, 0]]);
+    const { g, w, h } = canvasCtx(c);
+    g.fillStyle = "#08080c"; g.fillRect(0, 0, w, h);
+    let st = Math.round(0.03 * sr); for (let k = st; k < st + per; k++) if (out[k] <= 0 && out[k + 1] > 0) { st = k; break; }
+    let pk = 0.02; for (let k = st; k < st + per; k++) pk = Math.max(pk, Math.abs(out[k]));
+    g.strokeStyle = tcHex(t); g.lineWidth = 1.5 * (window.devicePixelRatio || 1); g.beginPath();
+    for (let x = 0; x < w; x++) { const v = out[st + Math.floor(x / w * per)] / pk; const y = h / 2 - v * h * 0.4; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+  });
+}
+// ---------- klaviaturen ----------
+function svBuildKeys(t) {
+  const box = $("svKeys"); box.textContent = ""; box.style.setProperty("--c", tc(t));
+  const lo = (isDrum(t) ? 4 : defaultOct(t) + 1) * 12;
+  const whites = [], blacks = [];
+  for (let n = lo; n <= lo + 24; n++) ([1, 3, 6, 8, 10].includes(n % 12) ? blacks : whites).push(n);
+  const play = (b, n) => {
+    b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); startAudio(); b.classList.add("hit"); post({ t: "on", tr: U.sel, n, v: 110 }); SV.note = n; SV.noteSet = true; SV.thumbs = null; svSchedule(); if (sound(U.sel, SO.chip) === 5) drawThumbs(U.sel); });
+    const up = () => { b.classList.remove("hit"); post({ t: "off", tr: U.sel, n }); };
+    b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up);
+  };
+  whites.forEach(n => { const b = el("div", { class: "w" }, n % 12 === 0 ? noteName(n) : ""); play(b, n); box.append(b); });
+  const ww = 100 / whites.length;
+  blacks.forEach(n => {
+    const idx = whites.indexOf(n - 1);
+    const b = el("div", { class: "b", style: `left:calc(${(idx + 1) * ww}% - ${ww * 0.3}%);width:${ww * 0.6}%` }); play(b, n); box.append(b);
+  });
+}
+// ---------- hela vyn ----------
+function renderSoundView() {
+  const t = U.sel, ch = sound(t, SO.chip), col = tc(t);
+  if (!SV.noteSet || SV.forTrack !== t) { SV.note = svNoteFor(t); SV.forTrack = t; SV.noteSet = false; }
+  for (const id of ["svSide", "svMain", "svRight"]) $(id).style.setProperty("--c", col);
+  $("svTitle").textContent = "";
+  $("svTitle").append(el("span", { style: `color:${col}` }, `${t + 1} ${trackName(t).toUpperCase()}`), " · " + CHIPS[ch].toUpperCase());
+  const tb = $("svTracks"); tb.textContent = "";
+  for (let u = 0; u < TRACKS; u++) tb.append(el("button", { class: u === t ? "on" : "", style: `--c:${tc(u)}`, title: "Tangent " + (u + 1), onclick: () => selectTrack(u) }, `${u + 1} ${trackName(u)}`));
+  renderPicker(t, $("svChips"), $("svCats"), $("svPresets"));
+  svKnobs = [];
+  const mac = $("svMacros"); mac.textContent = "";
+  KNOB_NAMES[ch].forEach((n, i) => kk(mac, n, i, {
+    fmt: i === 0 && ch === 7 ? v => SAMPLES[Math.floor(v / 127 * 15.99)].slice(0, 9) : i === 0 && ch === 3 ? v => "våg " + (Math.floor(v / 127 * 7.99) + 1) : null }));
+  $("svChipTitle").textContent = CHIPS[ch].toUpperCase();
+  svChipSection(t, ch, $("svChip"));
+  const ek = $("svEnvK"); ek.textContent = "";
+  sk(ek, "Attack", SO.attack); kk(ek, "Längd", 1); sk(ek, "Sustain", SO.sustain); sk(ek, "Release", SO.release);
+  svBuildFilterType(t);
+  const fk = $("svFiltK"); fk.textContent = "";
+  if (ch === 4) kk(fk, "Cutoff", 0); else sk(fk, "Cutoff", SO.cutoff);
+  sk(fk, "Reso", SO.reso); sk(fk, "Drive", SO.drive); sk(fk, "Crush", SO.crush);
+  const mk = $("svModK"); mk.textContent = "";
+  sk(mk, "Vibrato", SO.vib); sk(mk, "LFO-fart", SO.lfo); sk(mk, "Glid", SO.glide); sk(mk, "Arp-fart", SO.arpRate);
+  const ar = $("svArp"); ar.textContent = "";
+  ar.append(el("span", { class: "lbl", style: "color:var(--dim);font-size:11px" }, "Arp"),
+    el("div", { class: "seg", style: `--c:${col};flex-wrap:wrap` }, ARPS.map((n, i) => el("button", { class: sound(t, SO.arp) === i ? "on" : "", onclick: () => { sound(t, SO.arp, i); renderSoundView(); svChanged(); } }, n))));
+  const lk = $("svLvlK"); lk.textContent = "";
+  sk(lk, "Volym", SO.level); sk(lk, "Oktav", SO.octave, { min: -3, max: 3, def: 0 }); sk(lk, "Detune", SO.detune, { min: -50, max: 50, def: 0 });
+  svBuildKeys(t);
+  requestAnimationFrame(() => { drawFilter(); svPreview(); });
+}
+function initSoundView() {
+  const env = $("svEnv"), fl = $("svFilt");
+  env.addEventListener("pointerdown", e => envPointer(e, "down"));
+  env.addEventListener("pointermove", e => envPointer(e, "move"));
+  const endEnv = () => { if (SV.drag) { SV.drag = null; SV.envView = null; svSchedule(); } };
+  env.addEventListener("pointerup", endEnv); env.addEventListener("pointercancel", endEnv);
+  fl.addEventListener("pointerdown", e => filtPointer(e, "down"));
+  fl.addEventListener("pointermove", e => filtPointer(e, "move"));
+  const endF = () => { SV.drag = null; svSchedule(); };
+  fl.addEventListener("pointerup", endF); fl.addEventListener("pointercancel", endF);
+  let rt = 0; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { if (U.mode === "sound") { drawFilter(); svPreview(); drawGb(); } }, 120); });
+}
+
 // ==================== Start ====================
 async function boot() {
   const r = await WebAssembly.instantiate(wasmBytes, WASI);
@@ -1451,6 +1906,9 @@ async function boot() {
   $("rec").onclick = toggleRec;
   $("tabStep").onclick = () => setMode("step");
   $("tabPerf").onclick = () => setMode("perf");
+  $("tabSound").onclick = () => setMode("sound");
+  $("openDesign").onclick = () => setMode("sound");
+  initSoundView();
   $("patCopy").onclick = copyPattern;
   const hb = $("holdBtn");
   hb.addEventListener("pointerdown", e => { e.preventDefault(); hb.setPointerCapture(e.pointerId); if (e.shiftKey) holdLockToggle(); else holdDown(); });
