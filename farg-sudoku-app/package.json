@@ -1,0 +1,15 @@
+{
+  "name": "farg-sudoku-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "4.0.0",
+    "@capacitor/cli": "9.2.1"
+  }
+}

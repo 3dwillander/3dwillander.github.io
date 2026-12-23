@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Färg-sudoku</title>
+<meta name="claude:search" content="Ett sudokuspel på svenska med nio färger i stället för siffror. Man väljer en av 2100 nivåer i sex svårighetsgrader plus bokens 300, och fyller rutnätet med färgprickar. Har anteckningar, ångra, tips och tidtagning. Color sudoku puzzle game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Sudoku med nio färger. 2100 nivåer, fungerar utan nät.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#17181b" media="(prefers-color-scheme:dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Färg-sudoku">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17181b);--ink:light-dark(#16202b,#f3f1ec);--dim:light-dark(#5b6570,#a9adb3);--soft:light-dark(#eef0f1,#26282d);--paper:#fffefb;--line:#a3abb2;--dark:#16202b;
+--st:var(--safe-area-inset-top,env(safe-area-inset-top,0px));--sb:var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;overflow-x:clip;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid #277da1;outline-offset:2px}
+.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.round{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;flex:none}
+.main{background:var(--ink);color:var(--bg);border-radius:14px;min-height:52px;padding:0 20px;font-weight:700;width:100%}
+.dot{border-radius:50%;background:var(--c);border:1px solid #16202b66;display:grid;place-items:center}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#home{max-width:760px;margin:auto;padding:calc(var(--st) + 14px) 16px calc(var(--sb) + 32px)}
+#home header{display:flex;align-items:center;justify-content:space-between}
+h1{font-size:clamp(34px,10.5vw,52px);line-height:1.05;letter-spacing:-.035em;margin:0;font-weight:800}
+#strip{display:grid;grid-template-columns:repeat(9,1fr);margin:16px 0 18px}
+#strip .dot{aspect-ratio:1}
+#strip .dot,#pal .dot{border-color:light-dark(#16202b66,#8d939b)}
+#tabs{display:flex;gap:6px;overflow-x:auto;margin:18px -16px 0;padding:8px 16px;position:sticky;top:0;background:var(--bg);z-index:2;scrollbar-width:none;padding-top:calc(var(--st) + 8px)}
+#tabs::-webkit-scrollbar{display:none}
+#tabs button{flex:none;min-height:44px;padding:0 16px;border-radius:22px;background:var(--soft);font-weight:600}
+#tabs [aria-selected=true]{background:var(--ink);color:var(--bg)}
+#about{color:var(--dim);margin:8px 0 14px}
+#tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:14px 10px}
+#tiles button{display:block;text-align:center;font-weight:600;font-size:14px;content-visibility:auto;contain-intrinsic-size:80px 104px}
+#tiles canvas{display:block;width:100%;aspect-ratio:1;background:var(--paper);border-radius:8px;box-shadow:0 0 0 1px light-dark(#cfd4d8,transparent);margin-bottom:4px}
+#tiles .now canvas{box-shadow:0 0 0 3px #f77f00}
+#tiles .done{color:var(--dim)}
+</style>
+<main id="home">
+  <header><h1>Färg-sudoku</h1><button class="round" id="openSet" aria-label="Inställningar"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button></header>
+  <div id="strip" aria-hidden="true"></div>
+  <button class="main" id="go"></button>
+  <div id="tabs" role="tablist" aria-label="Svårighetsgrad"></div>
+  <p id="about"></p>
+  <div id="tiles"></div>
+</main>
+
+<style>
+#game{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;gap:12px;padding:calc(var(--st) + 6px) 10px calc(var(--sb) + 12px);overflow:hidden;--b:min(100vw - 20px,100dvh - 326px - var(--st) - var(--sb),620px)}
+#game header{width:100%;max-width:640px;display:flex;align-items:center;gap:4px}
+#game h2{margin:0;font-size:20px;line-height:1.2;flex:1}
+#time{font-variant-numeric:tabular-nums;font-weight:600;font-size:18px;padding-right:8px}
+#board{width:var(--b);height:var(--b);flex:none;display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);background:var(--paper);border:2px solid var(--dark);border-radius:4px;overflow:hidden}
+#board button{position:relative;display:grid;place-items:center;border:solid var(--line);border-width:0 1px 1px 0;color:var(--dark)}
+#board button:nth-child(9n){border-right:0}#board button:nth-child(n+73){border-bottom:0}
+#board button:nth-child(9n+3),#board button:nth-child(9n+6){border-right:2px solid var(--dark)}
+#board button:nth-child(n+19):nth-child(-n+27),#board button:nth-child(n+46):nth-child(-n+54){border-bottom:2px solid var(--dark)}
+#board .peer{background:#e9eef1}#board .same{background:#d3dde3}#board .sel{background:#b7c9d3;box-shadow:inset 0 0 0 3px var(--dark)}
+#board :focus-visible{outline-offset:-3px}
+#board .dot{width:72%;aspect-ratio:1;font-weight:800;font-size:calc(var(--b)/24);line-height:1}
+#board .mine .dot{width:62%}
+#board .new .dot{animation:pop .18s ease-out}
+#board .bad{background:#fbd3d3}
+#board .bad::after{content:"×";position:absolute;right:3px;top:-1px;font:800 calc(var(--b)/26)/1.1 Arial;color:#a10f0f}
+#board.win .dot{animation:wave .6s ease-in-out both;animation-delay:calc(var(--i)*35ms)}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);width:84%;height:84%;place-items:center;position:absolute}
+.notes i{width:74%;aspect-ratio:1;border-radius:50%;background:var(--c);font:700 calc(var(--b)/52)/1 Arial;display:grid;place-items:center}
+@keyframes pop{from{transform:scale(.4)}}
+@keyframes wave{40%{transform:scale(1.35)}}
+#tools{display:grid;grid-template-columns:repeat(4,1fr);width:100%;max-width:520px}
+#tools button{min-height:52px;display:grid;justify-items:center;align-content:center;gap:2px;font-size:13px;font-weight:600;border-radius:12px}
+#tools [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#tools :disabled,#pal :disabled{opacity:.28}
+#pal{display:grid;grid-template-columns:repeat(5,1fr);gap:10px 8px;width:100%;max-width:440px;justify-items:center}
+#pal button{width:60px;height:60px;position:relative;border-radius:50%}
+#pal .dot{width:100%;height:100%;font-weight:800;font-size:24px}
+#pal button:active{transform:scale(.92)}
+#pal b{position:absolute;right:-6px;bottom:-3px;min-width:22px;height:22px;border-radius:11px;background:var(--bg);color:var(--ink);box-shadow:0 0 0 1.5px var(--ink);font-size:13px;line-height:22px;text-align:center}
+#pal .er{background:var(--soft);display:grid;place-items:center}
+@media (max-height:640px){#pal button{width:48px;height:48px}#game{gap:8px;--b:min(100vw - 20px,100dvh - 290px - var(--st) - var(--sb))}}
+@media (orientation:landscape) and (max-height:600px){#game{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto 1fr;gap:6px 20px;--b:calc(100dvh - 24px - var(--st) - var(--sb));padding-left:calc(env(safe-area-inset-left,0px) + 14px);padding-right:calc(env(safe-area-inset-right,0px) + 14px)}#board{grid-row:1/4}#game header{grid-column:2;grid-row:1}#pal{align-self:center}}
+</style>
+<main id="game" hidden>
+  <header><button class="round" id="back" aria-label="Till nivåerna"><svg class="ic" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="name"></h2><span id="time"></span></header>
+  <div id="board" role="group" aria-label="Spelplan"></div>
+  <div id="tools">
+    <button id="undo"><svg class="ic" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/></svg>Ångra</button>
+    <button id="pen" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>Anteckna</button>
+    <button id="hint"><svg class="ic" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M8.5 15a6 6 0 117 0"/></svg>Tips</button>
+    <button id="reset"><svg class="ic" viewBox="0 0 24 24"><path d="M4 4v6h6M4.5 10a8 8 0 11-.5 4"/></svg>Börja om</button>
+  </div>
+  <div id="pal"></div>
+</main>
+
+<style>
+dialog{border:0;border-radius:22px;padding:24px;width:min(400px,calc(100vw - 32px));background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#0009}
+dialog h2{margin:0 0 12px;font-size:28px;line-height:1.1;letter-spacing:-.02em}
+dialog p{margin:0 0 16px}
+dialog label{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:56px;border-top:1px solid var(--soft)}
+dialog small{display:block;color:var(--dim);font-size:14px}
+dialog input{appearance:none;-webkit-appearance:none;flex:none;margin:0;width:52px;height:32px;border-radius:16px;background:light-dark(#b9c0c6,#50545c);position:relative;transition:background .15s}
+dialog input::after{content:"";position:absolute;width:26px;height:26px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .15s}
+dialog input:checked{background:#2a9d4b}dialog input:checked::after{left:23px}
+.plain{width:100%;min-height:48px;font-weight:600}
+#toast{position:fixed;left:50%;top:calc(var(--st) + 60px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-weight:600;width:max-content;max-width:calc(100vw - 32px);z-index:9}
+</style>
+<dialog id="set" aria-labelledby="setT">
+  <h2 id="setT">Inställningar</h2>
+  <p>Varje färg ska finnas en gång i varje rad, kolumn och 3 × 3-ruta.</p>
+  <label for="sNum"><span>Siffror i färgerna<small>Bra om några färger är svåra att skilja åt</small></span><input type="checkbox" role="switch" id="sNum"></label>
+  <label for="sErr"><span>Visa fel direkt</span><input type="checkbox" role="switch" id="sErr"></label>
+  <label for="sTime"><span>Visa tid</span><input type="checkbox" role="switch" id="sTime"></label>
+  <button class="plain" id="wipe">Radera allt jag spelat</button>
+  <button class="main" id="setOk">Klar</button>
+</dialog>
+<dialog id="won" aria-labelledby="wonT"><h2 id="wonT">Löst!</h2><p id="wonP"></p><button class="main" id="next">Nästa nivå</button><button class="plain" id="toHome">Till nivåerna</button></dialog>
+<div id="toast" role="status" hidden></div>
+
+<script src="levels.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const COL=[['Korallröd','#d62828'],['Orange','#f77f00'],['Solgul','#f2c14e'],['Smaragd','#2a9d4b'],['Svart','#000000'],['Himmelsblå','#277da1'],['Indigo','#3a3f8f'],['Lila','#7b2cbf'],['Rosa','#e76f9a']];
+const TXT=c=>[2,3,9].includes(c)?'#16202b':'#fff';
+const CAT=[['latt','Lätt','Varje ruta går att lösa genom att titta på en färg i taget.'],['medel','Medel','Jämför rader, kolumner och rutor för att hitta nästa färg.'],['svar','Svår','Här behöver du anteckna. Leta efter färgpar.'],['expert','Expert','Trillingar och mönster över flera rader.'],['master','Master','Långa mönster över hela spelplanen.'],['extrem','Extrem','Kräver kedjor av "om det här, då det där".'],['boken','Boken','De 300 nivåerna från den tryckta boken, med samma nummer och facit.']];
+const BOOK=['Lätt','Medel','Svår','Expert','Master'];
+const catOf=id=>id.split('-')[0],numOf=id=>+id.split('-')[1];
+const title=id=>{const c=catOf(id),n=numOf(id);return c==='boken'?`Boken ${n} · ${BOOK[(n-1)/60|0]}`:`${CAT.find(x=>x[0]===c)[1]} ${n}`};
+const valid=id=>/^[a-z]+-[1-9]\d*$/.test(id)&&!!(LEVELS[catOf(id)]||[])[numOf(id)-1];
+const parse=id=>{const s=LEVELS[catOf(id)][numOf(id)-1],sol=[],giv=[];for(const ch of s){const k=ch.charCodeAt(0);sol.push(k>96?k-96:k-48);giv.push(k<96)}return{sol,giv}};
+const clock=t=>{const h=t/3600|0,m=(t/60|0)%60,s=String(t%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${s}`:`${m}:${s}`};
+
+/* Sparat läge */
+const KEY='fargsudoku.v1';
+let db={set:{num:false,err:true,time:true},lv:{},last:null,tab:'latt'};
+try{const o=JSON.parse(localStorage.getItem(KEY));if(o)db={...db,...o,set:{...db.set,...o.set}}}catch{}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{}};
+if(!LEVELS[db.tab])db.tab='latt';
+
+/* Startsida */
+$('strip').innerHTML=COL.map(c=>`<span class="dot" style="--c:${c[1]}"></span>`).join('');
+$('tabs').innerHTML=CAT.map(c=>`<button role="tab" data-c="${c[0]}">${c[1]}</button>`).join('');
+const paint=cv=>{const id=cv.parentNode.dataset.id,{sol,giv}=parse(id),r=db.lv[id],S=180,u=S/9;cv.width=cv.height=S;const x=cv.getContext('2d');
+  x.fillStyle='#dfe3e6';for(const k of[3,6]){x.fillRect(k*u-1,8,2,S-16);x.fillRect(8,k*u-1,S-16,2)}
+  sol.forEach((v,i)=>{const c=giv[i]||r?.d?v:r?.g?+r.g[i]:0;if(!c)return;x.fillStyle=COL[c-1][1];x.beginPath();x.arc((i%9+.5)*u,((i/9|0)+.5)*u,u*.37,0,7);x.fill()})};
+const seen=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){seen.unobserve(e.target);paint(e.target)}},{rootMargin:'300px'});
+const firstOpen=c=>{const n=LEVELS[c].findIndex((_,i)=>!db.lv[`${c}-${i+1}`]?.d);return n<0?null:`${c}-${n+1}`};
+let goId;
+function home(){
+  const c=db.tab,info=CAT.find(x=>x[0]===c),L=LEVELS[c],done=L.filter((_,i)=>db.lv[`${c}-${i+1}`]?.d).length;
+  for(const b of $('tabs').children){const on=b.dataset.c===c;b.setAttribute('aria-selected',on)}
+  $('about').textContent=`${info[2]} ${done} av ${L.length} lösta.`;
+  const open=db.last&&valid(db.last)&&db.lv[db.last]?.g;
+  goId=open?db.last:firstOpen(c)||`${c}-1`;$('go').textContent=(open?'Fortsätt: ':'Spela: ')+title(goId);
+  seen.disconnect();
+  $('tiles').innerHTML=L.map((_,i)=>{const id=`${c}-${i+1}`,r=db.lv[id];return`<button data-id="${id}" class="${r?.d?'done':r?.g?'now':''}" aria-label="${title(id)}${r?.d?', löst':r?.g?', påbörjad':''}"><canvas></canvas>${i+1}${r?.d?' ✓':''}</button>`}).join('');
+  $('tiles').querySelectorAll('canvas').forEach(e=>seen.observe(e));
+}
+$('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;db.tab=b.dataset.c;save();home();b.scrollIntoView({block:'nearest',inline:'center'})};
+$('tiles').onclick=e=>{const b=e.target.closest('button');if(b)openLevel(b.dataset.id)};
+$('go').onclick=()=>openLevel(goId);
+
+/* Spelet */
+const SEES=(a,b)=>a!==b&&((a/9|0)===(b/9|0)||a%9===b%9||((a/27|0)===(b/27|0)&&(a%9/3|0)===(b%9/3|0)));
+let G=null,sel=-1,pen=false,undo=[],fresh=-1;
+$('board').innerHTML=Array.from({length:81},(_,i)=>`<button data-i="${i}" style="--i:${(i/9|0)+i%9}"></button>`).join('');
+const cells=[...$('board').children];
+$('pal').innerHTML=COL.map((c,i)=>`<button data-v="${i+1}"><span class="dot" style="--c:${c[1]};color:${TXT(i+1)}"></span><b></b></button>`).join('')+'<button class="er" data-v="0" aria-label="Sudda"><svg class="ic" viewBox="0 0 24 24"><path d="M9 20H20M5 14l8.500-9 6 6L11 20H8l-3-3a2 2 0 010-3z"/></svg></button>';
+function load(id){
+  const r=db.lv[id],q=parse(id);
+  G={id,...q,g:q.sol.map((v,i)=>q.giv[i]?v:0),n:Array(81).fill(0),t:0,h:0,done:false};
+  if(r?.g){G.g=[...r.g].map(Number);G.n=r.n||G.n;G.t=r.t||0;G.h=r.h||0}
+  else if(r?.d){G.g=[...G.sol];G.t=r.b;G.done=true}
+  sel=-1;undo=[];pen=false;fresh=-1;db.last=id;db.tab=catOf(id);save();$('board').classList.remove('win');draw();
+}
+const keep=()=>{if(!G||G.done)return;const old=db.lv[G.id]||{};
+  if(G.g.some((v,i)=>v&&!G.giv[i])||G.n.some(Boolean))db.lv[G.id]={...old,g:G.g.join(''),n:G.n,t:G.t,h:G.h};
+  else if(old.d)db.lv[G.id]={d:1,b:old.b};else delete db.lv[G.id];save()};
+function draw(){
+  const num=db.set.num,cur=sel<0?0:G.g[sel],cnt=Array(10).fill(0);G.g.forEach(v=>cnt[v]++);
+  cells.forEach((el,i)=>{const v=G.g[i],bad=db.set.err&&v&&v!==G.sol[i];
+    el.className=[!G.giv[i]&&'mine',i===sel?'sel':cur&&v===cur?'same':sel>=0&&SEES(i,sel)&&'peer',bad&&'bad',i===fresh&&'new'].filter(Boolean).join(' ');
+    let h='',say='tom';
+    if(v){h=`<span class="dot" style="--c:${COL[v-1][1]};color:${TXT(v)}">${num?v:''}</span>`;say=COL[v-1][0]+(bad?', fel':'')}
+    else if(G.n[i]){h='<span class="notes">';for(let k=1;k<10;k++)h+=G.n[i]>>k&1?`<i style="--c:${COL[k-1][1]};color:${TXT(k)}">${num?k:''}</i>`:'<span></span>';h+='</span>'}
+    if(el._h!==h||i===fresh){el.innerHTML=h;el._h=h}
+    el.setAttribute('aria-label',`Rad ${(i/9|0)+1}, kolumn ${i%9+1}, ${say}`)});
+  fresh=-1;
+  for(const b of $('pal').children){const v=+b.dataset.v;if(!v){b.disabled=G.done;continue}
+    const left=9-cnt[v];b.disabled=G.done||left<=0;b.children[0].textContent=num?v:'';b.children[1].textContent=Math.max(0,left);b.setAttribute('aria-label',`${COL[v-1][0]}, ${Math.max(0,left)} kvar`)}
+  $('name').textContent=title(G.id);$('pen').setAttribute('aria-pressed',pen);
+  $('undo').disabled=G.done||!undo.length;$('hint').disabled=$('pen').disabled=G.done;tick();
+}
+const tick=()=>{$('time').hidden=!db.set.time;$('time').textContent=clock(G.t)};
+const snap=()=>{undo.push([G.g.slice(),G.n.slice()]);if(undo.length>300)undo.shift()};
+function put(i,v){G.g[i]=v;G.n[i]=0;fresh=i;for(let j=0;j<81;j++)if(SEES(i,j))G.n[j]&=~(1<<v)}
+function after(){keep();draw();if(G.g.every((v,i)=>v===G.sol[i]))win();else if(G.g.every(Boolean))toast('Allt är ifyllt, men någon färg sitter fel.')}
+function press(v){
+  if(!G||G.done)return;
+  if(sel<0)return toast('Tryck på en tom ruta först.');
+  if(G.giv[sel])return toast('Den färgen är given och går inte att ändra.');
+  if(!v){if(!G.g[sel]&&!G.n[sel])return;snap();G.g[sel]=0;G.n[sel]=0}
+  else if(pen){if(G.g[sel])return toast('Sudda färgen innan du antecknar.');snap();G.n[sel]^=1<<v}
+  else if(G.g[sel]===v){snap();G.g[sel]=0}
+  else{if(G.g.filter(x=>x===v).length>8)return;snap();put(sel,v)}
+  after();
+}
+function hint(){
+  if(G.done)return;let i=sel;
+  if(i<0||G.g[i]===G.sol[i]){let best=99;i=-1;for(let k=0;k<81;k++)if(G.g[k]!==G.sol[k]){const s=new Set();for(let j=0;j<81;j++)if(SEES(k,j)&&G.g[j]===G.sol[j])s.add(G.g[j]);const n=G.g[k]?0:9-s.size;if(n<best){best=n;i=k}}}
+  if(i<0)return;snap();sel=i;put(i,G.sol[i]);G.h++;after();
+}
+function win(){
+  const old=db.lv[G.id],best=old?.d?Math.min(old.b,G.t):G.t;G.done=true;db.lv[G.id]={d:1,b:best};save();sel=-1;draw();$('board').classList.add('win');
+  $('wonP').textContent=`${title(G.id)} på ${clock(G.t)}${G.h?` med ${G.h} tips`:', utan tips'}.${old?.d&&G.t>best?` Ditt bästa är ${clock(best)}.`:''}`;
+  const id=G.id,n=nextId();$('next').hidden=!n;setTimeout(()=>{if(G?.id===id&&G.done&&!$('won').open&&!$('game').hidden)$('won').showModal()},1100);
+}
+const nextId=()=>{const id=`${catOf(G.id)}-${numOf(G.id)+1}`;return valid(id)?id:null};
+$('board').onclick=e=>{const b=e.target.closest('button');if(!b||G.done)return;const i=+b.dataset.i;sel=sel===i?-1:i;draw()};
+$('pal').onclick=e=>{const b=e.target.closest('button');if(b)press(+b.dataset.v)};
+$('pen').onclick=()=>{pen=!pen;draw()};
+$('hint').onclick=hint;
+$('undo').onclick=()=>{const s=undo.pop();if(s){[G.g,G.n]=s;keep();draw()}};
+$('reset').onclick=()=>{const blank=G.sol.map((v,i)=>G.giv[i]?v:0);
+  if(G.done){G.done=false;G.g=blank;G.n=Array(81).fill(0);G.t=G.h=0;undo=[];$('board').classList.remove('win');draw();return}
+  if(G.g.join()===blank.join()&&!G.n.some(Boolean))return;snap();G.g=blank;G.n=Array(81).fill(0);keep();draw();toast('Börjat om. Tryck Ångra om det var ett misstag.')};
+document.addEventListener('keydown',e=>{if(!G||$('game').hidden||document.querySelector('dialog[open]')||e.metaKey||e.ctrlKey&&e.key!=='z')return;
+  const mv={ArrowUp:-9,ArrowDown:9,ArrowLeft:-1,ArrowRight:1}[e.key];
+  if(mv){e.preventDefault();const s=sel<0?40:sel,t=s+mv;if(t>=0&&t<81&&(Math.abs(mv)===9||(t/9|0)===(s/9|0)))sel=t;draw();cells[sel]?.focus()}
+  else if(/^[1-9]$/.test(e.key))press(+e.key);else if(e.key==='Backspace'||e.key==='Delete')press(0);
+  else if(e.key==='n'){pen=!pen;draw()}else if(e.ctrlKey){e.preventDefault();$('undo').click()}});
+setInterval(()=>{if(G&&!G.done&&!$('game').hidden&&!document.hidden&&!document.querySelector('dialog[open]')){G.t++;tick();if(G.t%10===0)keep()}},1000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)keep()});
+
+/* Dialoger */
+let tt;function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(tt);tt=setTimeout(()=>$('toast').hidden=true,2600)}
+const SW={sNum:'num',sErr:'err',sTime:'time'};
+let armed=false;
+$('openSet').onclick=()=>{for(const k in SW)$(k).checked=db.set[SW[k]];armed=false;$('wipe').textContent='Radera allt jag spelat';$('set').showModal()};
+for(const k in SW)$(k).onchange=e=>{db.set[SW[k]]=e.target.checked;save()};
+$('setOk').onclick=()=>$('set').close();
+$('wipe').onclick=()=>{if(!armed){armed=true;$('wipe').textContent='Säker? Tryck igen för att radera';return}db.lv={};db.last=null;G=null;save();home();$('set').close();toast('Allt är raderat.')};
+$('next').onclick=()=>{$('won').close();const n=nextId();if(n)location.replace('#'+n)};
+$('toHome').onclick=()=>{$('won').close();goHome()};
+
+/* Vyer: #svar-45 öppnar en nivå, tom hash är startsidan. Bakåtknappen fungerar. */
+let inner=false,pos=0;
+function openLevel(id){inner=true;pos=scrollY;location.hash=id}
+function goHome(){if(inner){inner=false;history.back()}else location.hash=''}
+$('back').onclick=goHome;
+function route(){
+  const id=location.hash.slice(1);
+  if(valid(id)){if(G)keep();$('home').hidden=true;$('game').hidden=false;load(id);scrollTo(0,0)}
+  else{if(G)keep();if($('won').open)$('won').close();G=null;inner=false;$('game').hidden=true;$('home').hidden=false;home();scrollTo(0,pos);document.querySelector('#tabs [aria-selected=true]').scrollIntoView({block:'nearest',inline:'center'})}
+}
+addEventListener('hashchange',route);route();
+
+/* Spela utan nät (webbversionen). I butiksappen ligger filerna redan i appen. */
+try{if(!window.Capacitor&&location.protocol==='https:')navigator.serviceWorker?.register('sw.js').catch(()=>{})}catch{}
+}
+</script>
+</body>
+</html>
