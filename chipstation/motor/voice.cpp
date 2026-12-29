@@ -1,0 +1,610 @@
+// voice.cpp - en röst per spår, tolv chip
+#include "engine.h"
+#include "data.h"
+
+namespace cs {
+
+Tables gT;
+
+static const uint16_t NOISE_PERIOD[16] = {4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068};
+static const float FM_RATIO[9] = {0.5f, 1, 2, 3, 4, 5, 7, 1.414f, 3.5f};
+static const float MD_MUL[16] = {1, 0.5f, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+static const int8_t ARPS[12][4] = {{0, 0, 0, 0}, {0, 12, 0, 12}, {0, 7, 0, 7}, {0, 4, 7, 12}, {0, 3, 7, 12}, {0, 5, 7, 12},
+                                   {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 3, 6, 9}, {0, 7, 12, 19}, {0, 12, 24, 12}, {0, 12, 7, 3}};
+static const float CHIP_GAIN[NUM_CHIPS] = {0.7f, 1, 0.6f, 0.8f, 1.5f, 1, 1, 2.4f, 1, 0.7f, 0.6f, 1.2f};
+// YM2612: LFO-frekvenser, AMS i dB och PMS i cent
+static const float MD_AMS[4] = {0, 1.4f, 5.9f, 11.8f};
+static const float MD_PMS[8] = {0, 3.4f, 6.7f, 10, 14, 20, 40, 80};
+
+void Tables::init() {
+  if (ready) return;
+  for (int i = 0; i < 1024; i++) sine[i] = sinf(TWO_PI * i / 1024.0f);
+  for (int w = 0; w < 16; w++)
+    for (int i = 0; i < 64; i++) {
+      const float t = i / 64.0f, s1 = sinf(TWO_PI * t);
+      float v = 0;
+      switch (w) {
+        case 0: v = s1; break;
+        case 1: v = 0.7f * s1 + 0.3f * sinf(TWO_PI * 2 * t); break;
+        case 2: v = t < 0.5f ? 4 * t - 1 : 3 - 4 * t; break;
+        case 3: v = 2 * t - 1; break;
+        case 4: v = t < 0.5f ? 1 : -1; break;
+        case 5: v = t < 0.25f ? 1 : -1; break;
+        case 6: v = t < 0.125f ? 1 : -1; break;
+        case 7: for (int h = 1; h < 12; h += 2) v += sinf(TWO_PI * h * t) / h; v *= 1.1f; break;
+        case 8: v = sinf(TWO_PI * t + 2.5f * sinf(TWO_PI * t)); break;
+        case 9: v = sinf(TWO_PI * t) * sinf(TWO_PI * 5 * t); break;
+        case 10: v = s1 * s1 * s1 + 0.4f * sinf(TWO_PI * 7 * t); break;
+        case 11: v = sinf(TWO_PI * (t + 0.3f * sinf(TWO_PI * 3 * t))); break;
+        case 12: v = fmodf(7.3f * t, 1.0f) * 2 - 1; break;
+        case 13: v = t < 0.5f ? sinf(TWO_PI * 2 * t) : -0.5f; break;
+        case 14: v = s1 > 0 ? s1 : s1 * 0.2f; v = v * 2 - 0.4f; break;
+        case 15: v = (i * 37 % 64) / 32.0f - 1; break;
+      }
+      wt[w][i] = roundf(clampf(v, -1, 1) * 127) / 127.0f;
+    }
+  // bandbegränsade versioner (DFT av 64-punktsvågen, sedan bara de lägsta övertonerna)
+  for (int w = 0; w < 16; w++) {
+    float re[33], im[33];
+    for (int h = 0; h <= 32; h++) {
+      re[h] = im[h] = 0;
+      for (int i = 0; i < 64; i++) { const float a = TWO_PI * h * i / 64; re[h] += wt[w][i] * cosf(a); im[h] -= wt[w][i] * sinf(a); }
+    }
+    for (int lv = 0; lv < 6; lv++) {
+      const int H = 32 >> lv;
+      for (int i = 0; i < 256; i++) {
+        float v = re[0] / 64;
+        for (int h = 1; h <= H; h++) {
+          const float a = TWO_PI * h * i / 256, sc = (h == 32 ? 1.0f : 2.0f) / 64;
+          v += sc * (re[h] * cosf(a) - im[h] * sinf(a));
+        }
+        wtMip[w][lv][i] = v;
+      }
+    }
+  }
+  float s = 0;
+  for (int b = -30, k = 0; b <= 1; b++, k++) { ymEnv[k] = expf(b * 1.5f / 20.0f * 2.302585f); s += ymEnv[k]; }
+  ymDc = s / 32;
+  for (int i = 0; i < 16; i++) {
+    PaulaSlot &p = paula[i];
+    p.data = PAULA_DATA + PAULA_TAB[i][0]; p.len = PAULA_TAB[i][1];
+    const bool lp = i >= 6 && i <= 9 ? true : i == 12;
+    p.loopStart = lp ? 2048 : 0; p.loopLen = lp ? 512 : 0;
+    p.baseHz = i < 6 ? 263.67f : 261.63f;
+  }
+  for (int i = 16; i < PAULA_SLOTS; i++) { paula[i] = {paulaUser[i - 16], 0, 0, 0, 261.63f}; }
+  ready = true;
+}
+
+void Voice::noteOn(const Sound &s, int n, float velocity, bool acc, bool slide, float sr) {
+  accent = acc; vel = velocity;
+  const float nn = (float)(n + s.octave * 12);
+  if (slide && gate && active) {
+    target = nn;
+    const float t = s.glide ? 0.005f + k01(s.glide) * 0.4f : 0.06f;
+    glidePerSample = fabsf(target - note) / (t * sr);
+    baseNote = n;
+    return;
+  }
+  if (s.glide && gate && active) { target = nn; glidePerSample = fabsf(target - note) / ((0.005f + k01(s.glide) * 0.4f) * sr); }
+  else { note = target = nn; glidePerSample = 0; }
+  baseNote = n;
+  tSinceOn = 0; arpPos = 0; arpClock = 0;
+  gate = true; active = true; stage = 1;
+  if (!s.attack) { stage = 2; env = 1; }
+  ssgPh = 0; ssgCycle = 0;
+  switch (s.chip) {
+    case PULSE: case TRI: case WAVE: ph[0] = 0; break;
+    case NOISE: lfsr = 1; break;
+    case SID: break;
+    case SAMPLE: {
+      const int idx = (int)(knob(s, K_TONE) * 15.99f) & 15;
+      smpData = DPCM_DATA + DPCM_TAB[idx][0]; smpEnd = DPCM_TAB[idx][1] * 8u; smpLoop = idx == 15;
+      smpStartBit = (uint32_t)(knob(s, K_MOTION) * 0.5f * smpEnd) & ~7u;
+      smpBit = smpStartBit; smpAcc = 0; smpLevel = 64;
+      break;
+    }
+    case FM: fmFb = 0; break;
+    case MDFM: fmFb = fmFb2 = 0; ph[0] = ph[1] = ph[2] = ph[3] = 0; break;
+    case MDPSG: lfsr = 0x8000; ph[0] = ph[1] = 0; break;
+    case YM: lfsr = 1; ph[0] = ph[1] = 0; phE = 0; noiseAcc = 0; break;
+    case PAULA: {
+      int idx = (int)(knob(s, K_TONE) * 23.99f); if (idx > 23) idx = 23;
+      pa = &gT.paula[idx];
+      if (!pa->len) { pa = nullptr; break; }
+      paLoopWhole = !pa->loopLen && s.res[0];
+      paPos = (pa->loopLen || paLoopWhole) ? 0 : (float)(uint32_t)(knob(s, K_MOTION) * 0.5f * pa->len);
+      paLp = paL1 = paL2 = 0;
+      break;
+    }
+  }
+}
+
+void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float sr, const Mods &m, float mdLfo) {
+  const float dtB = CTRL / sr;
+  tSinceOn += dtB;
+  if (glidePerSample > 0) {
+    const float st = glidePerSample * CTRL;
+    if (fabsf(target - note) <= st) { note = target; glidePerSample = 0; }
+    else note += target > note ? st : -st;
+  }
+  const float lr = 0.1f + k01(s.lfoRate) * k01(s.lfoRate) * 12.0f;
+  lfo += lfoDir * lr * dtB * 4;
+  if (lfo > 1) { lfo = 2 - lfo; lfoDir = -1; }
+  if (lfo < -1) { lfo = -2 - lfo; lfoDir = 1; }
+  float arp = 0;
+  if (s.arp && s.arp < 12) {
+    arpClock += dtB * 60.0f;
+    const float per = 1 + s.arpRate / 16;
+    while (arpClock >= per) { arpClock -= per; arpPos = (arpPos + 1) & 3; }
+    arp = ARPS[s.arp][arpPos];
+  }
+  const float motion = clamp01(knob(s, K_MOTION) + m.motion), tone = clamp01(knob(s, K_TONE) + m.tone);
+  const float punch = clamp01(knob(s, K_PUNCH) + m.punch) * (accent ? 1.3f : 1.0f), len = clamp01(knob(s, K_LENGTH) + m.length);
+  const float drop = expf(-tSinceOn / (0.008f + 0.06f * len));
+  float pitch = note + arp + m.pitch + s.detune * 0.01f;
+  if (s.vibDepth || m.vib > 0) pitch += (k01(s.vibDepth) + m.vib) * lfo;
+  const float att = 0.0005f + k01(s.attack) * k01(s.attack) * 2.0f;
+  attackRate = 1.0f / (att * sr);
+  decayCoef = 1.0f - expf(-1.0f / ((0.004f + len * len * 3.0f) * 0.3f * sr));
+  releaseCoef = 1.0f - expf(-1.0f / ((0.004f + k01(s.release) * k01(s.release) * 3.0f) * (0.3f + 1.4f * len) * 0.3f * sr));
+  sustain = k01(s.sustain);
+  gain = k01(s.level) * (accent ? 1.25f : 1.0f);
+  float cutoff = clamp01(k01(s.cutoff) + m.cutoff);
+  fmode = s.filter; sidFilt = false;
+  const float nyq = 0.45f * sr;
+  auto hzInc = [&](float hz) { return (hz < nyq ? hz : nyq) / sr * 4294967296.0f; };
+
+  switch (s.chip) {
+    case PULSE:
+      duty = clampf(0.03f + tone * 0.47f + motion * 0.45f * lfo, 0.02f, 0.98f);
+      pitch += punch * 36 * drop;
+      inc[0] = hzInc(noteHz(pitch));
+      if (s.detune) inc[1] = inc[0] * exp2f(s.detune / 1200.0f * 8);
+      break;
+    case TRI:
+      toneF = 1 + tone * 5;
+      pitch += motion * 0.8f * lfo + punch * 48 * drop;
+      inc[0] = hzInc(noteHz(pitch));
+      break;
+    case NOISE: {
+      int i = (int)lroundf(15 - tone * 15 - (baseNote - 60) / 3.0f - punch * 10 * drop + motion * 3 * lfo);
+      i = i < 0 ? 0 : i > 15 ? 15 : i;
+      noiseRate = 1789773.0f / NOISE_PERIOD[i] / sr;
+      noiseShort = s.wave & 1;
+      break;
+    }
+    case WAVE:
+      toneF = tone;
+      pitch += motion * 0.8f * lfo + punch * 36 * drop;
+      inc[0] = hzInc(noteHz(pitch));
+      break;
+    case SID: {
+      duty = 0.5f - 0.45f * motion * (0.5f + 0.5f * lfo);
+      cutoff = clamp01(tone + punch * 0.8f * drop + motion * 0.15f * lfo + m.cutoff);
+      if (!fmode) fmode = F_LP;
+      sidFilt = fmode <= F_HP && x.sidModel; sid6581 = x.sidModel == 1;
+      const float hz = noteHz(pitch);
+      inc[0] = hzInc(hz);
+      const int mode = x.sidMod;
+      if (mode == 0) { if (s.ring) inc[1] = inc[0] * (1 + s.ring / 32.0f); }
+      else {
+        // sync: ljudet går fortare än grundtonen och börjar om varje varv. Ring och Smäll drar upp det.
+        inc[1] = inc[0];
+        const float ratio = 1 + s.ring / 16.0f + punch * 4 * drop + motion * 1.5f * (0.5f + 0.5f * lfo);
+        inc[0] = hzInc(hz * ratio);
+      }
+      break;
+    }
+    case WT: {
+      wtPos = clampf(tone * 7 + motion * 3.5f * lfo, 0, 7);
+      pitch += punch * 36 * drop;
+      const float hz = noteHz(pitch);
+      inc[0] = hzInc(hz);
+      // 64-punktsvågen med sitt korn när tonen är låg, annars bandbegränsad
+      const float maxH = nyq / (hz > 1 ? hz : 1);
+      wtLevel = maxH >= 96 ? -1 : clampf(log2f(32.0f / maxH), 0, 5);
+      break;
+    }
+    case FM: {
+      fmIndex = tone * 6 + punch * 10 * drop + motion * 2.5f * (0.5f + 0.5f * lfo);
+      inc[0] = hzInc(noteHz(pitch));
+      inc[1] = inc[0] * FM_RATIO[s.wave % 9];
+      if (inc[1] > 0.45f * 4294967296.0f) inc[1] = 0.45f * 4294967296.0f;
+      break;
+    }
+    case SAMPLE:
+      smpRate = 33144.0f * exp2f((baseNote - 60 + s.octave * 12 + m.pitch + punch * 24 * drop) / 12.0f) / sr;
+      break;
+    case MDFM: {
+      fmIndex = 2 * motion * (0.5f + 0.5f * lfo) + tone * 4 + punch * drop * 8;
+      for (int k = 0; k < 3; k++) opLvl[k] = k01(s.res[4 + k] ? s.res[4 + k] : 100);
+      // YM2612-LFO: vibrato (PMS) och tremolo (AMS)
+      float vib = 1, amp = 1;
+      if (p.gx.mdLfo) {
+        vib = exp2f(MD_PMS[x.mdPms & 7] * mdLfo / 1200.0f);
+        amp = expf(-MD_AMS[x.mdAms & 3] * (0.5f + 0.5f * mdLfo) / 20.0f * 2.302585f);
+      }
+      mdAmp = amp;
+      // SSG-EG på modulatorerna: deras nivå går i loop
+      if (x.mdSsg) {
+        const float per = 0.03f + len * 0.8f;
+        ssgPh += dtB / per;
+        while (ssgPh >= 1) { ssgPh -= 1; ssgCycle++; }
+        const float u = ssgPh; const int c = ssgCycle;
+        float e = 1;
+        switch ((x.mdSsg - 1) & 7) {
+          case 0: e = 1 - u; break;
+          case 1: e = c ? 0 : 1 - u; break;
+          case 2: e = (c & 1) ? u : 1 - u; break;
+          case 3: e = c ? 1 : 1 - u; break;
+          case 4: e = u; break;
+          case 5: e = c ? 1 : u; break;
+          case 6: e = (c & 1) ? 1 - u : u; break;
+          case 7: e = c ? 0 : u; break;
+        }
+        const float g = 0.1f + 0.9f * e * e;
+        for (int k = 0; k < 3; k++) opLvl[k] *= g;
+      }
+      for (int k = 0; k < 3; k++) opLvl[k] *= amp;
+      const float g = noteHz(pitch) * vib, h = k01(s.res[7]) * 0.004f;
+      static const float SPR[4] = {-1.5f, -0.5f, 0.5f, 1.5f};
+      for (int k = 0; k < 4; k++) inc[k] = fminf(hzInc(g * MD_MUL[s.res[k] & 15] * (1 + SPR[k] * h)), 0.45f * 4294967296.0f);
+      break;
+    }
+    case MDPSG: {
+      const float hz = noteHz(pitch + motion * 0.8f * lfo + punch * 36 * drop);
+      int per = (int)lroundf(3579545.0f / (hz * 32.0f)); per = per < 1 ? 1 : per > 1023 ? 1023 : per;
+      const float q = fminf(3579545.0f / (32.0f * per), nyq);
+      inc[0] = q / sr * 4294967296.0f;
+      toneF = tone;
+      noiseRate = q * 16.0f / sr * exp2f((tone - 0.5f) * 4);
+      noiseShort = (s.wave % 3) == 2;
+      inc[1] = inc[0] * exp2f((s.detune * 0.5f + 10) / 1200.0f);
+      break;
+    }
+    case YM: {
+      const float hz = noteHz(pitch + motion * 0.8f * lfo + punch * 36 * drop);
+      int per = (int)lroundf(2000000.0f / (hz * 16.0f)); per = per < 1 ? 1 : per > 4095 ? 4095 : per;
+      const float q = fminf(2000000.0f / (16.0f * per), nyq);
+      inc[0] = q / sr * 4294967296.0f;
+      toneF = tone;
+      const int w = s.wave % 6;
+      if (w == 0) inc[1] = inc[0] * (tone * 0.06f + 1.004f);
+      if (w == 1 || w == 2) {
+        int np = (int)lroundf(tone * -30 + 31 + (baseNote - 60) * -0.5f); np = np < 1 ? 1 : np > 31 ? 31 : np;
+        noiseRate = 2000000.0f / (np * 16.0f) / sr;
+      }
+      if (w >= 3) incE = fminf(inc[0] * (w == 5 ? tone * 7 + 1 : 1), 0.45f * 4294967296.0f);
+      break;
+    }
+    case PAULA: {
+      const float hz = noteHz(pitch + punch * 24 * drop);
+      if (pa) {
+        int per = (int)lroundf(3546895.0f / (16574.0f * hz / pa->baseHz)); per = per < 60 ? 60 : per > 4000 ? 4000 : per;
+        paRate = 3546895.0f / per / sr;
+      }
+      paLpCoef = 1.0f - expf(-27646.0f / sr);
+      paLedG = tanf(PI * fminf(nyq, 3300.0f) / sr);
+      break;
+    }
+  }
+  if (fmode) {
+    if (sidFilt) {
+      // SID-filtret: 6581 har en böjd kurva, svagare resonans och mättar. 8580 är rent och linjärt.
+      const float c = cutoff;
+      float fc = sid6581 ? 150.0f + 24.0f * powf(600.0f, c) : 30.0f * powf(600.0f, c);
+      fc = fminf(fc, 0.42f * sr);
+      fg = tanf(PI * fc / sr);
+      const float r = clamp01(k01(s.reso) + m.reso);
+      fk = sid6581 ? 2.0f - 1.85f * r : 2.0f - 1.95f * r;
+    } else {
+      float fc = fminf(30.0f * powf(600.0f, cutoff), 0.42f * sr);
+      fg = tanf(PI * fc / sr);
+      const float r = clamp01(k01(s.reso) + m.reso);
+      fk = 2.0f - 1.95f * r;
+      if (fmode >= F_MS20LP) {
+        fa1 = fg / (fg + 1.0f);
+        kres = fmaxf(0.01f, powf(r, 0.7f) * 2.2f + 0.02f);
+        kdrv = 1.0f / ((kres * fa1) * fa1 + 1.0f - kres * fa1);
+      }
+    }
+  }
+}
+
+inline float sinT(uint32_t phase, float mod) { return gT.sine[((phase >> 22) + (int)(mod * 163.0f)) & 1023]; }
+
+float Voice::osc(const Sound &s, const TrackExt &x, const Project &p) {
+  float v = 0;
+  const float k = 1.0f / 4294967296.0f;
+  switch (s.chip) {
+    case PULSE: {
+      const float t = ph[0] * k, dt = inc[0] * k;
+      v = (t < duty ? 1.0f : -1.0f) + polyBlep(t, dt);
+      float t2 = t - duty; if (t2 < 0) t2 += 1;
+      v -= polyBlep(t2, dt);
+      ph[0] += (uint32_t)inc[0];
+      if (s.detune) {
+        const float u = ph[1] * k, du = inc[1] * k;
+        float w = (u < duty ? 1.0f : -1.0f) + polyBlep(u, du);
+        float u2 = u - duty; if (u2 < 0) u2 += 1;
+        w -= polyBlep(u2, du);
+        ph[1] += (uint32_t)inc[1];
+        v = 0.6f * (v + w);
+      }
+      break;
+    }
+    case TRI: {
+      const int i = ph[0] >> 27;
+      v = clampf(((i < 16 ? 15 - i : i - 16) / 7.5f - 1.0f) * toneF, -1, 1);
+      ph[0] += (uint32_t)inc[0];
+      break;
+    }
+    case NOISE:
+      noiseAcc += noiseRate;
+      while (noiseAcc >= 1) {
+        noiseAcc -= 1;
+        const int fb = ((lfsr ^ (lfsr >> (noiseShort ? 6 : 1))) & 1);
+        lfsr = (lfsr >> 1) | (fb << 14);
+        noiseOut = (lfsr & 2) ? -1.0f : 1.0f;
+      }
+      v = noiseOut;
+      break;
+    case WAVE: {
+      const int w = (int)(toneF * 7.99f) & 7;
+      v = p.gbWave[w][ph[0] >> 27] / 7.5f - 1.0f;
+      ph[0] += (uint32_t)inc[0];
+      break;
+    }
+    case SID: {
+      const uint32_t old = ph[0], oldM = ph[1];
+      const int wave = s.wave & 7, mode = x.sidMod;
+      ph[0] += (uint32_t)inc[0];
+      bool msbFlip = false;
+      if (mode == 0) { if (s.ring) { msbFlip = (ph[1] & 0x80000000u) != 0; ph[1] += (uint32_t)inc[1]; } }
+      else {
+        ph[1] += (uint32_t)inc[1];
+        if (ph[1] < oldM) ph[0] = (uint32_t)(((uint64_t)ph[1] * (uint64_t)(uint32_t)inc[0]) / (uint32_t)(inc[1] > 1 ? inc[1] : 1));
+        if (mode == 2) msbFlip = (ph[1] & 0x80000000u) != 0;
+      }
+      // brus: SID:s 23-bitars skiftregister klockas av bit 19
+      if ((old ^ ph[0]) & 0x08000000u && (ph[0] & 0x08000000u)) {
+        const uint32_t b = ((sidLfsr >> 22) ^ (sidLfsr >> 17)) & 1;
+        sidLfsr = ((sidLfsr << 1) | b) & 0x7FFFFF;
+        const uint32_t r = sidLfsr;
+        const int n8 = ((r >> 13) & 0x80) | ((r >> 12) & 0x40) | ((r >> 9) & 0x20) | ((r >> 7) & 0x10) | ((r >> 6) & 0x08) | ((r >> 3) & 0x04) | ((r >> 1) & 0x02) | (r & 0x01);
+        sidNoise = n8 / 127.5f - 1.0f;
+      }
+      const uint32_t a = ph[0];
+      const float t = a * k, dt = inc[0] * k;
+      switch (wave) {
+        case 0: { uint32_t q = a; if ((q & 0x80000000u) ^ (msbFlip ? 0x80000000u : 0)) q = ~q; v = ((q >> 19) & 0xFFF) / 2047.5f - 1.0f; break; }
+        case 1: v = 2 * t - 1 - polyBlep(t, dt); break;
+        case 2: { v = (t >= 1 - duty ? 1.0f : -1.0f); float t2 = t - (1 - duty); if (t2 < 0) t2 += 1; v += polyBlep(t2, dt) - polyBlep(t, dt); break; }
+        case 3: v = sidNoise; break;
+        default: {
+          // kombinerade vågformer: bitarna AND:as som i chipet
+          uint32_t q = a; if ((q & 0x80000000u) ^ (msbFlip ? 0x80000000u : 0)) q = ~q;
+          const uint32_t tri = (q >> 19) & 0xFFF, saw = a >> 20, pw = (uint32_t)((1 - duty) * 4095);
+          const uint32_t pul = saw >= pw ? 0xFFF : 0;
+          uint32_t o = 0xFFF;
+          if (wave == 4) o = saw & tri;
+          if (wave == 5) o = pul & saw;
+          if (wave == 6) o = pul & tri;
+          if (wave == 7) o = pul & saw & tri;
+          v = (o / 2047.5f - 1.0f) * (sid6581 ? 0.75f : 1.0f);
+          break;
+        }
+      }
+      if (msbFlip && wave != 0 && wave < 4) v = -v;
+      // likströmsspärr: de kombinerade vågformerna ligger mest under noll
+      dcX = v - dcIn + dcX * 0.9987f; dcIn = v; v = wave >= 4 ? dcX : v;
+      break;
+    }
+    case WT: {
+      const int bank = (s.wave & 1) * 8;
+      const int a = (int)wtPos, b = a < 7 ? a + 1 : 7;
+      const float f = wtPos - a;
+      float va, vb;
+      if (wtLevel < 0) {
+        const uint32_t ip = ph[0] >> 26; const float xx = (ph[0] & 0x3FFFFFFu) * (1.0f / 67108864.0f);
+        const int j = (ip + 1) & 63;
+        va = gT.wt[bank + a][ip] + (gT.wt[bank + a][j] - gT.wt[bank + a][ip]) * xx;
+        vb = gT.wt[bank + b][ip] + (gT.wt[bank + b][j] - gT.wt[bank + b][ip]) * xx;
+      } else {
+        const int l0 = (int)wtLevel, l1 = l0 < 5 ? l0 + 1 : 5; const float lf = wtLevel - l0;
+        const uint32_t ip = ph[0] >> 24; const float xx = (ph[0] & 0xFFFFFFu) * (1.0f / 16777216.0f);
+        const int j = (ip + 1) & 255;
+        auto rd = [&](int w, int l) { const float *t = gT.wtMip[w][l]; return t[ip] + (t[j] - t[ip]) * xx; };
+        va = rd(bank + a, l0) + (rd(bank + a, l1) - rd(bank + a, l0)) * lf;
+        vb = rd(bank + b, l0) + (rd(bank + b, l1) - rd(bank + b, l0)) * lf;
+      }
+      v = va + (vb - va) * f;
+      ph[0] += (uint32_t)inc[0];
+      break;
+    }
+    case FM: {
+      // två gånger översampling mot vikning vid stort index
+      const float fb = k01(s.ring) * 1.5f;
+      float acc = 0;
+      for (int o = 0; o < 2; o++) {
+        const float mm = sinT(ph[1], fb * fmFb);
+        fmFb = mm;
+        acc += sinT(ph[0], fmIndex * mm);
+        ph[0] += (uint32_t)(inc[0] * 0.5f); ph[1] += (uint32_t)(inc[1] * 0.5f);
+      }
+      v = acc * 0.5f;
+      break;
+    }
+    case SAMPLE:
+      if (!smpData) break;
+      smpAcc += smpRate;
+      while (smpAcc >= 1) {
+        smpAcc -= 1;
+        if (smpBit >= smpEnd) {
+          if (smpLoop) smpBit = smpStartBit;
+          else { kill(); return 0; }
+        }
+        const int bit = (smpData[smpBit >> 3] >> (smpBit & 7)) & 1;
+        smpLevel += bit ? 2 : -2;
+        smpLevel = smpLevel < 0 ? 0 : smpLevel > 127 ? 127 : smpLevel;
+        smpBit++;
+      }
+      v = (smpLevel - 64) / 64.0f;
+      break;
+    case MDFM: {
+      const float t = fmIndex, l1 = opLvl[0], l2 = opLvl[1], l3 = opLvl[2], fbA = k01(s.ring) * 1.5f;
+      float acc = 0;
+      for (int o = 0; o < 2; o++) {
+        const float o1 = sinT(ph[0], fbA * (fmFb + fmFb2) * 0.5f);
+        fmFb2 = fmFb; fmFb = o1;
+        float out;
+        switch (s.wave & 7) {
+          case 0: { const float o2 = sinT(ph[1], t * l1 * o1), o3 = sinT(ph[2], t * l2 * o2); out = sinT(ph[3], t * l3 * o3); break; }
+          case 1: { const float o3 = sinT(ph[2], t * (o1 * l1 + l2 * sinT(ph[1], 0))); out = sinT(ph[3], t * l3 * o3); break; }
+          case 2: { const float o3 = sinT(ph[2], t * l2 * sinT(ph[1], 0)); out = sinT(ph[3], t * (o1 * l1 + l3 * o3)); break; }
+          case 3: { const float o2 = sinT(ph[1], t * l1 * o1); out = sinT(ph[3], t * (o2 * l2 + l3 * sinT(ph[2], 0))); break; }
+          case 4: { const float o2 = sinT(ph[1], t * l1 * o1); out = (o2 * l2 + sinT(ph[3], t * l3 * sinT(ph[2], 0))) / (l2 + 1); break; }
+          case 5: { const float o2 = sinT(ph[1], t * l1 * o1), o3 = sinT(ph[2], t * l1 * o1), o4 = sinT(ph[3], t * l1 * o1); out = (o2 * l2 + l3 * o3 + o4) / (l2 + 1 + l3); break; }
+          case 6: { const float o2 = sinT(ph[1], t * l1 * o1); out = (o2 * l2 + l3 * sinT(ph[2], 0) + sinT(ph[3], 0)) / (l2 + 1 + l3); break; }
+          default: out = (sinT(ph[2], 0) * l3 + o1 * l1 + l2 * sinT(ph[1], 0) + sinT(ph[3], 0)) / (l1 + 1 + l2 + l3); break;
+        }
+        acc += out;
+        for (int q = 0; q < 4; q++) ph[q] += (uint32_t)(inc[q] * 0.5f);
+      }
+      v = acc * 0.5f * mdAmp;
+      break;
+    }
+    case MDPSG: {
+      if (s.wave % 3 == 0) {
+        const float t = ph[0] * k, dt = inc[0] * k;
+        v = (t < 0.5f ? 1.0f : -1.0f) + polyBlep(t, dt);
+        float t2 = t - 0.5f; if (t2 < 0) t2 += 1;
+        v -= polyBlep(t2, dt);
+        ph[0] += (uint32_t)inc[0];
+        if (toneF > 0.02f) {
+          const float u = ph[1] * k;
+          v = ((u < 0.5f ? 1.0f : -1.0f) * toneF + v) / (toneF + 1);
+          ph[1] += (uint32_t)inc[1];
+        }
+      } else {
+        noiseAcc += noiseRate;
+        while (noiseAcc >= 1) {
+          noiseAcc -= 1;
+          const uint32_t fb = noiseShort ? ((lfsr ^ (lfsr >> 3)) & 1) : (lfsr & 1);
+          lfsr = (fb << 15) | ((lfsr >> 1) & 0x7FFF);
+          noiseOut = (lfsr & 1) ? 1.0f : -1.0f;
+        }
+        v = noiseOut;
+      }
+      break;
+    }
+    case YM: {
+      const int w = s.wave % 6;
+      if (w == 1 || w == 2) {
+        noiseAcc += noiseRate;
+        while (noiseAcc >= 1) { noiseAcc -= 1; const uint32_t q = lfsr; lfsr = ((((q >> 3) ^ q) << 16) & 0x10000) | (q >> 1); noiseOut = (q & 2) ? 1.0f : 0.0f; }
+      }
+      float t = 0;
+      const float sq = (int32_t)ph[0] >= 0 ? 1.0f : 0.0f;
+      switch (w) {
+        case 0: t = sq; if (toneF > 0.02f) { if ((int32_t)ph[1] < 0) t = 0; ph[1] += (uint32_t)inc[1]; } break;
+        case 1: t = noiseOut * sq; break;
+        case 2: t = noiseOut; break;
+        case 3: t = gT.ymEnv[phE >> 27]; if (toneF > 0.02f) t *= sq ? 1.0f : 1 - toneF; break;
+        case 4: { const int e = phE >> 26; t = gT.ymEnv[(int32_t)phE < 0 ? (e ^ 63) : e]; if (toneF > 0.02f) t *= sq ? 1.0f : 1 - toneF; break; }
+        case 5: t = gT.ymEnv[phE >> 27]; if (toneF > 0.02f) t *= sq ? 1.0f : 1 - toneF; break;
+      }
+      const uint32_t old = ph[0];
+      ph[0] += (uint32_t)inc[0];
+      if (w >= 3) { phE += (uint32_t)incE; if (w == 5 && ph[0] < old) phE = 0; }
+      v = w >= 3 ? 3.0f * (t - gT.ymDc) : 2.0f * (t - 0.5f);
+      break;
+    }
+    case PAULA: {
+      if (!pa) break;
+      const uint32_t end = pa->loopLen ? pa->loopStart + pa->loopLen : pa->len;
+      uint32_t i = (uint32_t)paPos;
+      if (i >= end) {
+        if (pa->loopLen) { paPos -= pa->loopLen; i = (uint32_t)paPos; }
+        else if (paLoopWhole) { paPos -= pa->len; i = (uint32_t)paPos; }
+        else { kill(); return 0; }
+      }
+      v = pa->data[i] * (1.0f / 128.0f);
+      paPos += paRate;
+      if (s.stepped) {
+        paLp += (v - paLp) * paLpCoef; v = paLp;
+      }
+      if (s.res[1]) {
+        const float g = paLedG, a1 = 1.0f / (g * (g + 1.414f) + 1.0f);
+        const float v3 = v - paL2, v1 = a1 * paL1 + g * a1 * v3, v2 = paL2 + g * v1;
+        paL1 = 2 * v1 - paL1; paL2 = 2 * v2 - paL2; v = v2;
+      }
+      break;
+    }
+  }
+  return v;
+}
+
+float Voice::render(const Sound &s, const TrackExt &x, const Project &p) {
+  if (!active) return 0;
+  switch (stage) {
+    case 1: env += attackRate; if (env >= 1) { env = 1; stage = 2; } break;
+    case 2: env += (sustain - env) * decayCoef; if (sustain <= 0.0001f && env < 0.0005f) { kill(); return 0; } if (fabsf(env - sustain) < 0.001f) stage = 3; break;
+    case 3: env = sustain; break;
+    case 4: env -= env * releaseCoef; if (env < 0.0005f) { kill(); return 0; } break;
+  }
+  float v = osc(s, x, p);
+  if (!active) return 0;
+  // chipens volymsteg
+  float e = env;
+  switch (s.chip) {
+    case MDFM: break;
+    case MDPSG: if (e > 0.0001f) { const int q = (int)lroundf(log10f(e) * -20.0f * 0.5f); e = q > 14 ? 0 : expf(-q * 2 / 20.0f * 2.302585f); } else e = 0; break;
+    case YM: if (e > 0.0001f) { const int q = (int)lroundf(log10f(e) * -20.0f / 3.0f); e = q > 14 ? 0 : expf(-q * 3.0f / 20.0f * 2.302585f); } else e = 0; break;
+    case PAULA: if (s.stepped) e = (int)(e * 64 + 0.5f) / 64.0f; break;
+    default: if (s.stepped) e = (int)(e * 15.0f + 0.5f) / 15.0f; break;
+  }
+  if (fmode) {
+    if (sidFilt) {
+      const float in = sid6581 ? sat(v * 1.3f) : v;
+      const float a1 = 1.0f / (1.0f + fg * (fg + fk));
+      const float v3 = in - ic2, v1 = a1 * ic1 + fg * a1 * v3, v2 = ic2 + fg * v1;
+      ic1 = 2 * v1 - ic1; ic2 = 2 * v2 - ic2;
+      if (sid6581) ic1 = sat(ic1 * 0.5f) * 2.0f;
+      float o = fmode == F_LP ? v2 : fmode == F_BP ? v1 : in - fk * v1 - v2;
+      if (sid6581) o = o * 0.97f + in * 0.03f;
+      v = o;
+    } else if (fmode >= F_MS20LP) {
+      // Korg 35 (MS-20): två poler, resonansen via mättad återkoppling (Pirkles modell)
+      const float G = fa1, K = kres, g = fg;
+      const float b2 = (K - K * G) / (1 + g), b3 = -1.0f / (1 + g);
+      const float x0 = v;
+      const float v1 = (x0 - k1) * G, y1 = v1 + k1; k1 = y1 + v1;
+      float u = kdrv * (y1 + k2 * b2 + k3 * b3);
+      u = sat(u);
+      const float v2 = (u - k2) * G, y2 = v2 + k2; k2 = y2 + v2;
+      const float y = K * y2;
+      const float v3 = (y - k3) * G, l3 = v3 + k3; k3 = l3 + v3;
+      const float lp = y / (K > 0.3f ? K : 0.3f);
+      v = fmode == F_MS20LP ? lp : x0 - lp;
+    } else {
+      const float a1 = 1.0f / (1.0f + fg * (fg + fk));
+      const float v3 = v - ic2, v1 = a1 * ic1 + fg * a1 * v3, v2 = ic2 + fg * v1;
+      ic1 = 2 * v1 - ic1; ic2 = 2 * v2 - ic2;
+      v = fmode == F_LP ? v2 : fmode == F_BP ? v1 * fk : v - fk * v1 - v2;
+    }
+  }
+  if (s.drive) { v *= 1 + k01(s.drive) * 6; v = v / (1 + fabsf(v)) * 1.4f; }
+  if (s.crush) {
+    if (++crushCount >= (s.crush >> 4) + 1) { crushCount = 0; const float lv = (1 - k01(s.crush)) * 30 + 2; crushHold = roundf(v * lv) / lv; }
+    v = crushHold;
+  }
+  if (s.chip == MDFM && s.stepped) v = (v >= 0 ? 0.0035f : -0.0035f) + roundf(v * 255.0f) / 255.0f;
+  const float o = v * e * vel * gain * CHIP_GAIN[s.chip % NUM_CHIPS];
+  const float a = fabsf(o);
+  if (a > peak) peak = a;
+  return o;
+}
+
+}  // namespace cs
