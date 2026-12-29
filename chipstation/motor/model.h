@@ -80,7 +80,11 @@ struct GlobalExt {
   uint8_t mdLfo;                // YM2612-LFO 0 av, 1-8
   uint8_t width;                // 0 = normal
   uint8_t reverbPre;            // fördröjning in i hallen
-  uint8_t reserved[24];
+  uint8_t loop[16];             // LYSSNA-slingan: halvtoner + 64 från grundtonen, 0 = paus
+  uint8_t loopLen;              // 0 = 16 steg
+  uint8_t cueLevel;             // hörlurarna, 0 = standard
+  uint8_t cueMix;               // hur mycket av mixen i hörlurarna, 0 = hälften
+  uint8_t reserved[5];
 };
 static_assert(sizeof(GlobalExt) == 32, "GlobalExt");
 

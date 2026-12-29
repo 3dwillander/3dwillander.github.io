@@ -75,4 +75,19 @@ EXPORT(cs_off) int cs_off(int i) {
   if (i == 15) return 83536 + 256;      // nytt: GlobalExt
   return i >= 0 && i < 14 ? OFFS[i] : -1;
 }
-EXPORT(cs_version) int cs_version() { return 3; }
+EXPORT(cs_version) int cs_version() { return 4; }
+// LYSSNA i Ljud-vyn
+EXPORT(cs_au_mode) void cs_au_mode(int mode, int track) { gSt.setAudition(mode, track); }
+EXPORT(cs_au_set) void cs_au_set(int what, int v) {
+  switch (what) {
+    case 0: gSt.auRoute = v ? 1 : 0; break;
+    case 1: gSt.auRate = (uint8_t)(v < 0 ? 0 : v > 5 ? 5 : v); break;
+    case 2: gSt.auNote = v < 0 ? 0 : v > 127 ? 127 : v; break;
+    case 3: gSt.auGate = (uint8_t)(v & 127); break;
+    case 4: gSt.auArpPat = (uint8_t)(v % 5); break;
+    case 5: gSt.auArpOct = (uint8_t)(v < 1 ? 1 : v > 4 ? 4 : v); break;
+    case 6: gSt.auClip = (uint8_t)(v < 0 || v > 15 ? 255 : v); break;
+  }
+}
+EXPORT(cs_au_hold) void cs_au_hold(int note, int on) { gSt.auHold(note, on != 0); }
+EXPORT(cs_cue) float *cs_cue() { return gSt.cue; }

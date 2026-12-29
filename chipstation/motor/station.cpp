@@ -111,8 +111,9 @@ void Station::begin(Project *p, float sampleRate) {
 }
 void Station::resetVoices() {
   for (auto &v : voice) v = Voice();
-  for (int t = 0; t < TRACKS; t++) { gateLeft[t] = 0; ratchetLeft[t] = 0; fenv[t] = 0; accGain[t] = 1; tf1[t] = tf2[t] = tk1[t] = tk2[t] = tk3[t] = 0; menv[t] = 0; menvStage[t] = 0; }
+  for (int t = 0; t < TRACKS; t++) { gateLeft[t] = 0; ratchetLeft[t] = 0; fenv[t] = 0; accGain[t] = 1; memset(tfs[t], 0, sizeof tfs[t]); menv[t] = 0; menvStage[t] = 0; }
   duckT = 10;
+  auVoice = Voice(); auGateLeft = 0; auRatchetLeft = 0; memset(auTf, 0, sizeof auTf);
 }
 
 int Station::ticksPerStep(int t) const {
@@ -264,6 +265,7 @@ void Station::advanceSub() {
     if ((st.step & 15) == 0) onBar();
   }
   fire();
+  if (auMode) { auSub = sub; auTick(); }
 }
 
 void Station::onBar() {
@@ -344,6 +346,89 @@ void Station::trigger(int t, const Step &stp, int tps) {
   gateLeft[t] = g > 1 ? g : 1;
 }
 
+// ---------------- LYSSNA ----------------
+static const int AU_DIV[6] = {6, 12, 24, 48, 96, 192};   // 1/32 till en takt
+void Station::setAudition(int mode, int track) {
+  const int old = auMode;
+  auMode = (uint8_t)(mode < 0 || mode > AU_LOOP ? 0 : mode);
+  auTrack = (uint8_t)(track & 7);
+  if (!auMode) { auVoice.noteOff(); auRatchetLeft = 0; return; }
+  if (old != auMode) { auArpIdx = 0; auArpDir = 1; auRatchetLeft = 0; }
+  if (st.playing) auSub = sub;            // med transporten: i takt med låten
+  else if (!old) { auSub = 0; auAcc = 0; auTick(); }   // annars direkt
+}
+void Station::auHold(int note, bool on) {
+  if (on) {
+    for (int i = 0; i < auNHeld; i++) if (auHeld[i] == note) return;
+    if (auNHeld < 8) auHeld[auNHeld++] = (uint8_t)note;
+  } else {
+    for (int i = 0; i < auNHeld; i++) if (auHeld[i] == note) { for (int k = i; k < auNHeld - 1; k++) auHeld[k] = auHeld[k + 1]; auNHeld--; break; }
+    if (!auNHeld && auMode == AU_ARP) auVoice.noteOff();
+  }
+}
+void Station::auTrig(int note, int vel, const uint8_t *lock, uint8_t flags, int gate) {
+  const int t = auTrack & 7;
+  for (int i = 0; i < 4; i++) auVoice.lock[i] = lock ? lock[i] : NO_LOCK;
+  auVoice.noteOn(proj->track[t].sound, note, vel / 127.0f, flags & SF_ACCENT, flags & SF_SLIDE, sr);
+  auGateLeft = gate > 1 ? gate : 1;
+}
+void Station::auTick() {
+  const Project &p = *proj;
+  if (auGateLeft > 0 && --auGateLeft == 0) auVoice.noteOff();
+  const int div = AU_DIV[auRate < 6 ? auRate : 1];
+  const int gate = (int)(div * (0.05f + k01(auGate) * 1.2f));
+  switch (auMode) {
+    case AU_NOTE: if (auSub % div == 0) auTrig(auNote, 110, nullptr, 0, gate); break;
+    case AU_ARP: {
+      if (auSub % div || !auNHeld) break;
+      uint8_t n[8]; const int cnt = auNHeld;
+      for (int i = 0; i < cnt; i++) n[i] = auHeld[i];
+      if (auArpPat != AP_PLAYED) for (int i = 1; i < cnt; i++) for (int k = i; k > 0 && n[k] < n[k - 1]; k--) { const uint8_t x = n[k]; n[k] = n[k - 1]; n[k - 1] = x; }
+      const int oct = auArpOct < 1 ? 1 : auArpOct > 4 ? 4 : auArpOct, tot = cnt * oct;
+      int idx;
+      if (auArpPat == AP_RANDOM) idx = (int)((rnd() >> 8) % tot);
+      else if (auArpPat == AP_UPDOWN) {
+        if (tot == 1) idx = 0;
+        else { if (auArpIdx >= tot) auArpIdx = tot - 1; idx = auArpIdx; auArpIdx += auArpDir; if (auArpIdx >= tot) { auArpIdx = tot - 2; auArpDir = -1; } if (auArpIdx < 0) { auArpIdx = 1; auArpDir = 1; } }
+      } else { idx = auArpIdx % tot; auArpIdx = (auArpIdx + 1) % tot; if (auArpPat == AP_DOWN) idx = tot - 1 - idx; }
+      auTrig(n[idx % cnt] + 12 * (idx / cnt), 110, nullptr, 0, gate);
+      break;
+    }
+    case AU_PATTERN: {
+      const int t = auTrack & 7;
+      const Track &tr = p.track[t];
+      const int ci = !st.playing && auClip < CLIPS ? auClip : tr.clip < CLIPS ? tr.clip : 0;   // live: det som spelar
+      const Clip &c = tr.clips[ci];
+      const int tps = c.rate == 0 ? SUBS * 2 : c.rate == 2 ? SUBS / 2 : SUBS;
+      if (auRatchetLeft && ++auRatchetCount >= auRatchetEvery) { auRatchetCount = 0; auRatchetLeft--; auTrig(auRatchetStep->note, auRatchetStep->vel, auRatchetStep->lock, auRatchetStep->flags, auRatchetEvery); }
+      const int len = c.length ? (c.length > STEPS ? STEPS : c.length) : 16, loopT = len * tps;
+      const int lt = (int)(auSub % (uint32_t)loopT);
+      for (int s = 0; s < len; s++) {
+        const Step &stp = c.step[s];
+        if (!stp.note) continue;
+        int at = s * tps;
+        if ((s & 1) && p.swing > 50) at += (p.swing - 50) * tps / 50;
+        at += tps * stp.micro / 12;
+        at = at < 0 ? 0 : at >= loopT ? loopT - 1 : at;
+        if (at != lt) continue;
+        if (stp.prob < 100 && (int)((rnd() >> 8) % 100) >= stp.prob) continue;
+        const int g = stp.len ? (tps * stp.len) >> 2 : tps >> 1;
+        const int r = stp.flags & SF_RATCHET;
+        if (r) { const int e = tps / (r + 1); auTrig(stp.note, stp.vel, stp.lock, stp.flags, e); auRatchetLeft = (uint8_t)r; auRatchetCount = 0; auRatchetEvery = (uint8_t)(e > 1 ? e : 1); auRatchetStep = &stp; }
+        else { auTrig(stp.note, stp.vel, stp.lock, stp.flags, g); auRatchetLeft = 0; }
+      }
+      break;
+    }
+    case AU_LOOP: {
+      if (auSub % div) break;
+      const int len = p.gx.loopLen ? (p.gx.loopLen > 16 ? 16 : p.gx.loopLen) : 16;
+      const int v = p.gx.loop[(auSub / div) % len];
+      if (v) auTrig(auNote + v - 64, 110, nullptr, 0, gate);
+      break;
+    }
+  }
+}
+
 // ---------------- ljud ----------------
 void Station::render(int frames) {
   if (frames > 4096) frames = 4096;
@@ -354,20 +439,30 @@ void Station::render(int frames) {
       int left = (int)ceilf(subLen() - subSamples);
       if (left <= 0) { subSamples -= subLen(); if (subSamples < 0) subSamples = 0; advanceSub(); continue; }
       if (n > left) n = left;
+    } else if (auMode) {
+      int left = (int)ceilf(subLen() - auAcc);
+      if (left <= 0) { auAcc -= subLen(); if (auAcc < 0) auAcc = 0; auSub++; auTick(); continue; }
+      if (n > left) n = left;
     }
     renderBlock(out + 2 * done, n);
     done += n;
     if (st.playing) {
       subSamples += n;
       if (subSamples >= subLen() - 0.0001f) { subSamples -= subLen(); advanceSub(); }
+    } else if (auMode) {
+      auAcc += n;
+      if (auAcc >= subLen() - 0.0001f) { auAcc -= subLen(); auSub++; auTick(); }
     }
   }
   for (int t = 0; t < TRACKS; t++) {
-    const int lv = (int)(voice[t].peak * 255);
+    float pk = voice[t].peak;
+    if (auMode && t == auTrack && auVoice.peak > pk) pk = auVoice.peak;
+    const int lv = (int)(pk * 255);
     st.level[t] = (uint8_t)(lv > 255 ? 255 : lv);
     voice[t].peak *= 0.6f;
     st.note[t] = voice[t].active ? (uint8_t)voice[t].baseNote : 0;
   }
+  auVoice.peak *= 0.6f;
   st.tempo = proj->tempo;
   st.songLen = proj->songLen;
   uint8_t m = 0;
@@ -387,8 +482,32 @@ static float lfoShape(int shape, float ph, float r0, float r1) {
   }
 }
 
+// spårets filter (med MS-20) och drive. s = filtrets tillstånd, så LYSSNA-rösten kan ha ett eget
+float Station::trackChain(int t, float x, float *s) {
+      if (tfMode[t] == 1 || tfMode[t] == 2) {
+        const float g = tfG[t], k = tfK[t], a1 = tfA[t];
+        const float v3 = x - s[1], v1 = a1 * s[0] + g * a1 * v3, v2 = s[1] + g * v1;
+        s[0] = 2 * v1 - s[0]; s[1] = 2 * v2 - s[1];
+        x = tfMode[t] == 1 ? v2 : x - k * v1 - v2;
+      } else if (tfMode[t] >= 3) {
+        const float G = tfA[t], K = tfKres[t], g = tfG[t];
+        const float b2 = (K - K * G) / (1 + g), b3 = -1.0f / (1 + g);
+        const float v1 = (x - s[2]) * G, y1 = v1 + s[2]; s[2] = y1 + v1;
+        const float u = sat(tfA0[t] * (y1 + s[3] * b2 + s[4] * b3));
+        const float v2 = (u - s[3]) * G, y2 = v2 + s[3]; s[3] = y2 + v2;
+        const float y = K * y2;
+        const float v3 = (y - s[4]) * G, l3 = v3 + s[4]; s[4] = l3 + v3;
+        const float lp = y / (K > 0.3f ? K : 0.3f);
+        x = tfMode[t] == 3 ? lp : x - lp;
+      }
+      if (drvPre[t] > 0) x = sat(x * drvPre[t]) * drvPost[t];
+  return x;
+}
+
 void Station::renderBlock(float *o, int n) {
   Project &p = *proj;
+  float *cueOut = cue + (o - out);
+  const float cueMixAmt = p.gx.cueMix ? (p.gx.cueMix - 1) / 126.0f : 0.5f, cueGain = k01(p.gx.cueLevel ? p.gx.cueLevel : 100) * 1.4f;
   const float sl = stepLen(), beat = sl * 4 / sr;
   const int perf = st.perf;
   // ---- per block: delay, hall, DJ-filter ----
@@ -436,7 +555,6 @@ void Station::renderBlock(float *o, int n) {
 
   // ---- per spår ----
   float pan[TRACKS][2], vol[TRACKS], dSend[TRACKS], rSend[TRACKS], duckAmt[TRACKS], width[TRACKS];
-  int tfMode[TRACKS]; float tfG[TRACKS], tfK[TRACKS], tfA[TRACKS], tfKres[TRACKS], tfA0[TRACKS], drvPre[TRACKS], drvPost[TRACKS];
   Mods mods[TRACKS];
   const float stepPos = st.step + (st.playing ? (sub % SUBS + subSamples / subLen()) / SUBS : 0);
   for (int t = 0; t < TRACKS; t++) {
@@ -529,6 +647,7 @@ void Station::renderBlock(float *o, int n) {
     if (ctrlLeft <= 0) {
       ctrlLeft = CTRL;
       for (int t = 0; t < TRACKS; t++) if (voice[t].active) voice[t].control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo);
+      if (auVoice.active) { const int t = auTrack & 7; auVoice.control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo); }
       perfT += CTRL / sr;
     }
     ctrlLeft--;
@@ -542,24 +661,7 @@ void Station::renderBlock(float *o, int n) {
     for (int t = 0; t < TRACKS; t++) {
       Voice &v = voice[t];
       float x = v.active ? v.render(p.track[t].sound, p.tx[t], p) : 0;
-      // spårfilter
-      if (tfMode[t] == 1 || tfMode[t] == 2) {
-        const float g = tfG[t], k = tfK[t], a1 = tfA[t];
-        const float v3 = x - tf2[t], v1 = a1 * tf1[t] + g * a1 * v3, v2 = tf2[t] + g * v1;
-        tf1[t] = 2 * v1 - tf1[t]; tf2[t] = 2 * v2 - tf2[t];
-        x = tfMode[t] == 1 ? v2 : x - k * v1 - v2;
-      } else if (tfMode[t] >= 3) {
-        const float G = tfA[t], K = tfKres[t], g = tfG[t];
-        const float b2 = (K - K * G) / (1 + g), b3 = -1.0f / (1 + g);
-        const float v1 = (x - tk1[t]) * G, y1 = v1 + tk1[t]; tk1[t] = y1 + v1;
-        const float u = sat(tfA0[t] * (y1 + tk2[t] * b2 + tk3[t] * b3));
-        const float v2 = (u - tk2[t]) * G, y2 = v2 + tk2[t]; tk2[t] = y2 + v2;
-        const float y = K * y2;
-        const float v3 = (y - tk3[t]) * G, l3 = v3 + tk3[t]; tk3[t] = l3 + v3;
-        const float lp = y / (K > 0.3f ? K : 0.3f);
-        x = tfMode[t] == 3 ? lp : x - lp;
-      }
-      if (drvPre[t] > 0) x = sat(x * drvPre[t]) * drvPost[t];
+      x = trackChain(t, x, tfs[t]);
       x *= vol[t];
       if (t < 2) x *= breakSm;
       if (duckAmt[t] > 0) x *= 1 - duckAmt[t] * duck;
@@ -576,6 +678,17 @@ void Station::renderBlock(float *o, int n) {
       ds += x * dSend[t]; rs += x * rSend[t];
     }
     haasW = (haasW + 1) & 2047;
+    float cl = 0, cr = 0;
+    if (auVoice.active) {
+      const int t = auTrack & 7;
+      float x = auVoice.render(p.track[t].sound, p.tx[t], p);
+      x = trackChain(t, x, auTf) * vol[t];
+      if (auRoute) { cl = x * pan[t][0]; cr = x * pan[t][1]; }
+      else {
+        if (duckAmt[t] > 0) x *= 1 - duckAmt[t] * duck;
+        l += x * pan[t][0]; r += x * pan[t][1]; ds += x * dSend[t]; rs += x * rSend[t];
+      }
+    }
     // riser: brus som blir ljusare
     if (riserAmt > 0) {
       const float w = ((int32_t)rnd() >> 8) * (1.0f / 8388608.0f);
@@ -670,6 +783,13 @@ void Station::renderBlock(float *o, int n) {
       l = l / (1 + fabsf(l)) * 1.25f; r = r / (1 + fabsf(r)) * 1.25f;
     }
     o[2 * i] = l; o[2 * i + 1] = r;
+    {
+      // hörlurarna: det man lyssnar på plus en del av mixen
+      const float a = cueMixAmt, g = cueGain;
+      float hl = (cl * masterVol * 1.12f + l * a) * g, hr = (cr * masterVol * 1.12f + r * a) * g;
+      hl = hl / (1 + fabsf(hl)) * 1.25f; hr = hr / (1 + fabsf(hr)) * 1.25f;
+      cueOut[2 * i] = hl; cueOut[2 * i + 1] = hr;
+    }
   }
 }
 

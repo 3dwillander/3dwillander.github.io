@@ -133,6 +133,14 @@ public:
   void setJoy(int w, float x, float y);
   void loaded();
   void render(int frames);
+  // LYSSNA: ett spårs ljud spelar för sig själv i Ljud-vyn (ton, arp, spårets mönster eller en slinga)
+  enum { AU_OFF, AU_NOTE, AU_ARP, AU_PATTERN, AU_LOOP };
+  enum { AP_UP, AP_DOWN, AP_UPDOWN, AP_RANDOM, AP_PLAYED };
+  uint8_t auMode = 0, auTrack = 0, auRoute = 0, auRate = 1, auArpPat = 0, auArpOct = 1, auGate = 50, auClip = 255;
+  int auNote = 60;
+  float cue[2 * 4096];
+  void setAudition(int mode, int track);
+  void auHold(int note, bool on);
   void mute(int t, bool on) { if (t >= 0 && t < TRACKS) proj->track[t].mute = on; }
   void setSolo(int m) { solo = (uint8_t)m; }
 
@@ -155,7 +163,7 @@ private:
   uint32_t rng = 12345;
   // per spår
   float fenv[TRACKS] = {}, accGain[TRACKS] = {};
-  float tf1[TRACKS] = {}, tf2[TRACKS] = {}, tk1[TRACKS] = {}, tk2[TRACKS] = {}, tk3[TRACKS] = {};
+  float tfs[TRACKS][5] = {};      // spårfiltrets tillstånd
   float lfoPh[TRACKS][2] = {}, lfoVal[TRACKS][2] = {}, lfoRnd[TRACKS][2][2] = {};
   float menv[TRACKS] = {}; int menvStage[TRACKS] = {};
   float haas[TRACKS][2048]; int haasW = 0;
@@ -181,6 +189,16 @@ private:
   void trigger(int t, const Step &stp, int tps);
   void onTrackNote(int t, bool accent);
   void renderBlock(float *o, int n);
+  float trackChain(int t, float x, float *s);
+  void auTick();
+  void auTrig(int note, int vel, const uint8_t *lock, uint8_t flags, int gate);
+  Voice auVoice;
+  uint32_t auSub = 0; float auAcc = 0; int32_t auGateLeft = 0; int auArpIdx = 0, auArpDir = 1;
+  uint8_t auRatchetLeft = 0, auRatchetEvery = 0, auRatchetCount = 0; const Step *auRatchetStep = nullptr;
+  uint8_t auHeld[8] = {}; int auNHeld = 0;
+  float auTf[5] = {};
+  // per spår, uträknat per block
+  int tfMode[TRACKS] = {}; float tfG[TRACKS] = {}, tfK[TRACKS] = {}, tfA[TRACKS] = {}, tfKres[TRACKS] = {}, tfA0[TRACKS] = {}, drvPre[TRACKS] = {}, drvPost[TRACKS] = {};
 };
 
 }  // namespace cs

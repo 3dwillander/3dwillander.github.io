@@ -294,6 +294,8 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
     <h3>VÅGFORM <span class="spacer"></span><span id="svNote" style="font-weight:400"></span></h3>
     <canvas id="svScope" class="sv-canvas"></canvas>
     <div class="knobs" id="svMacros"></div>
+    <h3 style="margin-top:12px">LYSSNA <span class="spacer"></span><span style="font-weight:400">ljudet spelar av sig själv medan du vrider</span></h3>
+    <div id="svAu"></div>
     <h3 id="svChipTitle" style="margin-top:12px">CHIP</h3>
     <div id="svChip"></div>
     <h3 style="margin-top:12px">PROVSPELA <span class="spacer"></span><span style="font-weight:400">tangenterna Z–M fungerar också</span></h3>
@@ -410,7 +412,7 @@ const XO = { drive: 83392, fenv: 83400, scene: 83408, xfade: 83532, tx: 83536, g
 // v3: modulering, pump, stereo och chipval per spår (32 byte) och för hela projektet (32 byte). 0 = som förut.
 const TX = { lfo: 0, envA: 12, envD: 13, envDepth: 14, envDest: 15, duck: 16, width: 17, sidModel: 18, mdAms: 19, mdPms: 20, mdSsg: 21, sidMod: 22 };
 const LF = { shape: 0, rate: 1, depth: 2, dest: 3, sync: 4, retrig: 5 };
-const GX = { duckSrc: 0, duckRel: 1, limOff: 2, revType: 3, delayMode: 4, mdLfo: 5, width: 6, revPre: 7 };
+const GX = { duckSrc: 0, duckRel: 1, limOff: 2, revType: 3, delayMode: 4, mdLfo: 5, width: 6, revPre: 7, loop: 8, loopLen: 24, cueLevel: 25, cueMix: 26 };
 const LFO_SHAPES = ["Tri", "Sinus", "Såg ↓", "Såg ↑", "Fyrk.", "S&H", "Mjuk"];
 const MOD_DEST = ["Av", "Tonhöjd", "Filter", "Färg", "Rörelse", "Volym", "Panorera", "Resonans", "Smäll", "Drive", "Eko", "Hall", "Spårfilter"];
 const LFO_DIV = ["8 takter", "6 takter", "4 takter", "3 takter", "2 takter", "6/4", "1 takt", "3/4", "1/2", "3/8", "1/4", "3/16", "1/8", "1/16"];
@@ -464,6 +466,9 @@ class CS extends AudioWorkletProcessor {
       case 'sndT': g.cs_snd_track(m.tr); break;
       case 'stkT': g.cs_stick_track(m.s, m.tr); break;
       case 'usmp': M.set(m.b, g.cs_paula_user(m.u)); g.cs_paula_set(m.u, m.b.length); break;
+      case 'au': g.cs_au_mode(m.m, m.tr); break;
+      case 'auSet': g.cs_au_set(m.k, m.v); break;
+      case 'auHold': g.cs_au_hold(m.n, m.on ? 1 : 0); break;
     }
   }
   process(inputs, outputs) {
@@ -472,6 +477,11 @@ class CS extends AudioWorkletProcessor {
     const o = new Float32Array(g.memory.buffer, p, 2 * n);
     const l = out[0], r = out[1] || out[0];
     for (let i = 0; i < n; i++) { l[i] = o[2 * i]; r[i] = o[2 * i + 1]; }
+    if (out.length >= 4) {
+      // hörlurarna på kanal 3 och 4 (ljudkort med fyra utgångar)
+      const c = new Float32Array(g.memory.buffer, g.cs_cue(), 2 * n), hl = out[2], hr = out[3];
+      for (let i = 0; i < n; i++) { hl[i] = c[2 * i]; hr[i] = c[2 * i + 1]; }
+    }
     this.n += n;
     if (this.n >= 1024) {
       this.n = 0;
@@ -496,8 +506,14 @@ async function initAudio() {
   ctx = new AudioContext({ latencyHint: "interactive" });
   try { await ctx.audioWorklet.addModule("data:application/javascript;base64," + btoa(unescape(encodeURIComponent(WORKLET)))); }
   catch (e) { await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }))); }
-  try { node = new AudioWorkletNode(ctx, "cs", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { module: wasmModule } }); }
-  catch (e) { node = new AudioWorkletNode(ctx, "cs", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { bytes: wasmBytes } }); }
+  // fyra kanaler om ljudkortet har det: 1–2 högtalare, 3–4 hörlurar
+  const ch = ctx.destination.maxChannelCount >= 4 ? 4 : 2;
+  U.cueOk = ch === 4;
+  if (ch === 4) { ctx.destination.channelCount = 4; ctx.destination.channelCountMode = "explicit"; ctx.destination.channelInterpretation = "discrete"; }
+  const nopt = x => ({ numberOfInputs: 0, outputChannelCount: [ch], channelCount: ch, channelCountMode: "explicit", channelInterpretation: "discrete", processorOptions: x });
+  try { node = new AudioWorkletNode(ctx, "cs", nopt({ module: wasmModule })); }
+  catch (e) { node = new AudioWorkletNode(ctx, "cs", nopt({ bytes: wasmBytes })); }
+  auSend();
   node.connect(ctx.destination);
   node.port.onmessage = e => onStatus(e.data);
   syncAll();
@@ -630,6 +646,7 @@ function renderTracks() {
 }
 function selectTrack(t) {
   U.sel = t; U.selStep = -1;
+  if (AU.mode) { AU.held.clear(); post({ t: "au", m: AU.mode, tr: t }); }
   const p = presetList.find(q => q.name === curPresetName(t));
   if (p) U.cat = p.cat;
   renderAll();
@@ -650,6 +667,7 @@ function renderPatterns() {
   }
 }
 function choosePattern(p) {
+  if (AU.mode) post({ t: "auSet", k: 6, v: p });
   startAudio();
   U.pat = p; U.selStep = -1;
   post({ t: "pat", p });
@@ -1497,6 +1515,7 @@ function renderTrackFx(t) {
   box.append(b);
 }
 function setMode(m) {
+  if (m !== "sound" && AU.mode) { AU.mode = 0; auSend(); }
   U.mode = m;
   $("tabStep").classList.toggle("on", m === "step"); $("tabPerf").classList.toggle("on", m === "perf"); $("tabSound").classList.toggle("on", m === "sound");
   $("stepView").classList.toggle("hidden", m !== "step"); $("perfView").classList.toggle("hidden", m !== "perf"); $("soundView").classList.toggle("hidden", m !== "sound");
@@ -1624,8 +1643,9 @@ document.addEventListener("keydown", e => {
     e.preventDefault();
     const t = U.sel, root = proj(PO.root), oct = U.oct[t] ?? defaultOct(t);
     const note = (oct + 1) * 12 + root + PIANO[k] + (gridDrumView() ? 12 : 0);
-    held.set(k, note); playKey(t, note);
-    if (U.mode === "sound") { SV.note = note; SV.noteSet = true; svSchedule(); }
+    held.set(k, note);
+    if (U.mode === "sound") { svKey(note, true); SV.note = note; SV.noteSet = true; svSchedule(); }
+    else playKey(t, note);
   }
 });
 document.addEventListener("keyup", e => {
@@ -1635,7 +1655,7 @@ document.addEventListener("keyup", e => {
   if (U.mode === "perf" && i >= 0) perfOff(i + 1);
   if (k === "l" && U.holdDown) holdUp();
   if (U.mode === "perf" && /^[1-8]$/.test(k)) releaseTrack(+k - 1);
-  if (held.has(k)) { post({ t: "off", tr: U.sel, n: held.get(k) }); held.delete(k); }
+  if (held.has(k)) { if (U.mode === "sound") svKey(held.get(k), false); else post({ t: "off", tr: U.sel, n: held.get(k) }); held.delete(k); }
 });
 window.addEventListener("blur", () => { if (U.lockKey) { U.lockKey = false; renderSound(); } });
 function togglePlay() { startAudio(); post({ t: "play", on: !U.playing }); }
@@ -2204,8 +2224,8 @@ function svBuildKeys(t) {
   const whites = [], blacks = [];
   for (let n = lo; n <= lo + 24; n++) ([1, 3, 6, 8, 10].includes(n % 12) ? blacks : whites).push(n);
   const play = (b, n) => {
-    b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); startAudio(); b.classList.add("hit"); post({ t: "on", tr: U.sel, n, v: 110 }); SV.note = n; SV.noteSet = true; SV.thumbs = null; svSchedule(); if (sound(U.sel, SO.chip) === 5) drawThumbs(U.sel); });
-    const up = () => { b.classList.remove("hit"); post({ t: "off", tr: U.sel, n }); };
+    b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); startAudio(); b.classList.add("hit"); svKey(n, true); SV.note = n; SV.noteSet = true; SV.thumbs = null; svSchedule(); if (sound(U.sel, SO.chip) === 5) drawThumbs(U.sel); });
+    const up = () => { b.classList.remove("hit"); svKey(n, false); };
     b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up);
   };
   whites.forEach(n => { const b = el("div", { class: "w" }, n % 12 === 0 ? noteName(n) : ""); play(b, n); box.append(b); });
@@ -2247,6 +2267,7 @@ function renderSoundView() {
   svKnob(lk, "Bredd", () => tx(t, TX.width), v => tx(t, TX.width, v), { def: 0 });
   svKnob(lk, "Pump", () => tx(t, TX.duck), v => tx(t, TX.duck, v), { def: 0, fmt: v => v ? String(v) : "av" });
   svModSection(t, $("svModX"));
+  svAuSection(t, $("svAu"));
   svBuildKeys(t);
   requestAnimationFrame(() => { drawFilter(); svPreview(); });
 }
@@ -2275,6 +2296,68 @@ function svModSection(t, box) {
   svKnob(ek, "Attack", () => tx(t, TX.envA), v => tx(t, TX.envA, v), { def: 0 });
   svKnob(ek, "Decay", () => tx(t, TX.envD), v => tx(t, TX.envD, v), { def: 0 });
   svKnob(ek, "Djup", () => s8(tx(t, TX.envDepth)), v => tx(t, TX.envDepth, v & 255), bip);
+}
+// ---------- LYSSNA ----------
+const AU = { mode: 0, route: 0, rate: 1, gate: 50, arpPat: 0, arpOct: 1, note: null, held: new Set(), cursor: 0 };
+const AU_MODES = ["Av", "Ton", "Arp", "Mönster", "Slinga"], AU_RATES = ["1/32", "1/16", "1/8", "1/4", "1/2", "1 takt"];
+const AU_ARP = ["Upp", "Ner", "Upp och ner", "Slump", "Som spelat"];
+function auSend() {
+  const t = U.sel;
+  post({ t: "auSet", k: 0, v: AU.route && U.cueOk ? 1 : 0 }); post({ t: "auSet", k: 1, v: AU.rate }); post({ t: "auSet", k: 2, v: AU.note ?? svNoteFor(t) });
+  post({ t: "auSet", k: 6, v: U.pat });
+  post({ t: "auSet", k: 3, v: AU.gate }); post({ t: "auSet", k: 4, v: AU.arpPat }); post({ t: "auSet", k: 5, v: AU.arpOct });
+  post({ t: "au", m: AU.mode, tr: t });
+}
+// tangenterna i Ljud-vyn: Ton = byt ton som upprepas, Arp = håll ett ackord, Slinga = spela in steg
+function svKey(n, on) {
+  const t = U.sel;
+  if (AU.mode === 2) { if (on) AU.held.add(n); else AU.held.delete(n); post({ t: "auHold", n, on }); return; }
+  if (AU.mode === 1) { if (on) { AU.note = n; post({ t: "auSet", k: 2, v: n }); svAuSection(t, $("svAu")); } return; }
+  if (on) post({ t: "on", tr: t, n, v: 110 }); else post({ t: "off", tr: t, n });
+  if (!on) return;
+  if (AU.mode === 4) {
+    const base = AU.note ?? svNoteFor(t), i = AU.cursor;
+    gx(GX.loop + i, clamp(n - base + 64, 1, 127));
+    AU.cursor = (i + 1) % auLoopLen(); svAuSection(t, $("svAu"));
+  }
+}
+const auLoopLen = () => gx(GX.loopLen) || 16;
+function svAuSection(t, box) {
+  box.textContent = "";
+  const seg = (items, cur, pick, cls = "") => el("div", { class: "seg " + cls, style: "flex-wrap:wrap" }, items.map((n, i) => el("button", { class: i === cur ? "on" : "", onclick: () => { pick(i); svAuSection(t, box); } }, n)));
+  box.append(el("div", { class: "sv-row" }, seg(AU_MODES, AU.mode, i => { AU.mode = i; AU.held.clear(); startAudio().then(auSend); })));
+  if (!AU.mode) { box.append(el("div", { class: "sv-info" }, "Ton upprepar en ton, Arp spelar ackordet du håller på tangenterna, Mönster spelar spårets eget mönster och Slinga en kort fras du knappar in här. Bara det här spåret hörs, inget annat ändras. Det går lika bra när låten spelar live.")); return; }
+  const hint = ["", "Tryck en tangent för att byta ton.", "Håll ett eller flera toner på tangenterna.", `Spelar spårets mönster ${U.pat + 1} (eller det som spelar i låten), även om spåret är tystat.`, "Tryck tangenter för att fylla stegen, markören går vidare. Klicka på ett steg för att flytta markören."][AU.mode];
+  box.append(el("div", { class: "sv-info" }, hint));
+  const row = el("div", { class: "sv-row" });
+  if (AU.mode !== 3) row.append(el("span", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Takt"), seg(AU_RATES, AU.rate, i => { AU.rate = i; post({ t: "auSet", k: 1, v: i }); }));
+  box.append(row);
+  if (AU.mode === 2) box.append(el("div", { class: "sv-row" }, seg(AU_ARP, AU.arpPat, i => { AU.arpPat = i; post({ t: "auSet", k: 4, v: i }); }),
+    el("span", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Oktaver"), seg(["1", "2", "3", "4"], AU.arpOct - 1, i => { AU.arpOct = i + 1; post({ t: "auSet", k: 5, v: i + 1 }); })));
+  if (AU.mode === 4) {
+    const len = auLoopLen(), base = AU.note ?? svNoteFor(t);
+    const g = el("div", { class: "sv-btns16", style: "grid-template-columns:repeat(8,1fr)" });
+    for (let i = 0; i < 16; i++) {
+      const v = gx(GX.loop + i), on = i < len;
+      g.append(el("button", { class: i === AU.cursor ? "on" : "", style: on ? "" : "opacity:.35", title: "Klicka: markören hit. Dubbelklick: paus",
+        onclick: () => { AU.cursor = i; svAuSection(t, box); }, ondblclick: () => { gx(GX.loop + i, 0); svAuSection(t, box); } }, v ? noteName(base + v - 64) : "·"));
+    }
+    box.append(g);
+    box.append(el("div", { class: "sv-row" },
+      el("button", { onclick: () => { gx(GX.loop + AU.cursor, 0); AU.cursor = (AU.cursor + 1) % len; svAuSection(t, box); } }, "Paus"),
+      el("button", { onclick: () => { for (let i = 0; i < 16; i++) gx(GX.loop + i, 0); AU.cursor = 0; svAuSection(t, box); } }, "Töm"),
+      el("span", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Längd"),
+      seg(["4", "8", "12", "16"], [4, 8, 12, 16].indexOf(len), i => { gx(GX.loopLen, [4, 8, 12, 16][i]); AU.cursor = Math.min(AU.cursor, [4, 8, 12, 16][i] - 1); })));
+  }
+  const kn = el("div", { class: "knobs small" }); box.append(kn);
+  if (AU.mode !== 3) svKnob(kn, "Tonlängd", () => AU.gate, v => { AU.gate = v; post({ t: "auSet", k: 3, v }); }, { def: 50 });
+  if (AU.mode !== 2 && AU.mode !== 3) svKnob(kn, "Grundton", () => AU.note ?? svNoteFor(t), v => { AU.note = v; post({ t: "auSet", k: 2, v }); }, { min: 24, max: 96, fmt: noteName });
+  svKnob(kn, "Lurar volym", () => gx(GX.cueLevel) || 100, v => gx(GX.cueLevel, Math.max(1, v)), { def: 100 });
+  svKnob(kn, "Lurar: mix", () => gx(GX.cueMix) ? gx(GX.cueMix) - 1 : 63, v => gx(GX.cueMix, v + 1), { min: 0, max: 126, def: 63, fmt: v => v === 0 ? "bara lyssna" : v === 126 ? "bara mixen" : Math.round(v / 1.26) + " % mix" });
+  const rb = el("div", { class: "sv-row", style: "margin-top:4px" }, el("span", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Hörs i"),
+    seg(["Högtalarna", "Hörlurarna"], AU.route, i => { if (i && !U.cueOk) { toast("Ljudkortet har bara två kanaler: hörlurarna kräver ett med fyra (kanal 3–4)"); return; } AU.route = i; post({ t: "auSet", k: 0, v: i }); }));
+  box.append(rb);
+  if (!U.cueOk) box.append(el("div", { class: "sv-info" }, "Hörlurarna fungerar på lådan (egen DAC) eller med ett ljudkort som har fyra utgångar, kanal 3–4. Annars hörs LYSSNA i högtalarna."));
 }
 function initSoundView() {
   const env = $("svEnv"), fl = $("svFilt");
