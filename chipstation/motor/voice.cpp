@@ -690,18 +690,10 @@ float Voice::render(const Sound &s, const TrackExt &x, const Project &p) {
       if (sid6581) o = o * 0.97f + in * 0.03f;
       v = o;
     } else if (fmode >= F_MS20LP) {
-      // Korg 35 (MS-20): två poler, resonansen via mättad återkoppling (Pirkles modell)
-      const float G = fa1, K = kres, g = fg;
-      const float b2 = (K - K * G) / (1 + g), b3 = -1.0f / (1 + g);
-      const float x0 = v;
-      const float v1 = (x0 - k1) * G, y1 = v1 + k1; k1 = y1 + v1;
-      float u = kdrv * (y1 + k2 * b2 + k3 * b3);
-      u = sat(u);
-      const float v2 = (u - k2) * G, y2 = v2 + k2; k2 = y2 + v2;
-      const float y = K * y2;
-      const float v3 = (y - k3) * G, l3 = v3 + k3; k3 = l3 + v3;
-      const float lp = y / (K > 0.3f ? K : 0.3f);
-      v = fmode == F_MS20LP ? lp : x0 - lp;
+      // Korg 35 (MS-20)
+      float st3[3] = {k1, k2, k3};
+      v = korg35(v, st3, fa1, fg, kres, kdrv, fmode == F_MS20HP);
+      k1 = st3[0]; k2 = st3[1]; k3 = st3[2];
     } else {
       const float a1 = 1.0f / (1.0f + fg * (fg + fk));
       const float v3 = v - ic2, v1 = a1 * ic1 + fg * a1 * v3, v2 = ic2 + fg * v1;

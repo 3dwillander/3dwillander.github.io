@@ -29,6 +29,27 @@ inline float polyBlep(float t, float dt) {
 // mjuk mättning utan tanh (som den gamla motorn)
 inline float sat(float x) { if (x > 3) return 1; if (x < -3) return -1; const float x2 = x * x; return x * (27 + x2) / (27 + 9 * x2); }
 
+// Korg 35 (MS-20-filtret), Pirkles modell med mättad återkoppling. s = tre tillstånd.
+// G = g/(1+g), K = resonans 0,01–2,2, a0 = 1/(1 - K·G + K·G²). Passbandet är 1 oavsett resonans.
+inline float korg35(float x, float *s, float G, float g, float K, float a0, bool hp) {
+  if (!hp) {
+    const float v1 = (x - s[0]) * G, y1 = v1 + s[0]; s[0] = y1 + v1;
+    const float u = sat(a0 * (y1 + s[1] * ((K - K * G) / (1 + g)) + s[2] * (-1.0f / (1 + g))));
+    const float v2 = (u - s[1]) * G, y2 = v2 + s[1]; s[1] = y2 + v2;
+    const float y = K * y2;
+    const float v3 = (y - s[2]) * G, l3 = v3 + s[2]; s[2] = l3 + v3;
+    return y2;
+  }
+  const float v1 = (x - s[0]) * G, l1 = v1 + s[0]; s[0] = l1 + v1;
+  const float y1 = x - l1;
+  const float u = a0 * (y1 + s[1] * (-G / (1 + g)) + s[2] * (1.0f / (1 + g)));
+  const float y = sat(K * u);
+  const float v2 = (y - s[1]) * G, l2 = v2 + s[1]; s[1] = l2 + v2;
+  const float h2 = y - l2;
+  const float v3 = (h2 - s[2]) * G, l3 = v3 + s[2]; s[2] = l3 + v3;
+  return y / (K > 0.001f ? K : 0.001f);
+}
+
 struct PaulaSlot { const int8_t *data; uint32_t len, loopStart, loopLen; float baseHz; };
 
 struct Tables {

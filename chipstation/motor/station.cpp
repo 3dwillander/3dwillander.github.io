@@ -490,15 +490,7 @@ float Station::trackChain(int t, float x, float *s) {
         s[0] = 2 * v1 - s[0]; s[1] = 2 * v2 - s[1];
         x = tfMode[t] == 1 ? v2 : x - k * v1 - v2;
       } else if (tfMode[t] >= 3) {
-        const float G = tfA[t], K = tfKres[t], g = tfG[t];
-        const float b2 = (K - K * G) / (1 + g), b3 = -1.0f / (1 + g);
-        const float v1 = (x - s[2]) * G, y1 = v1 + s[2]; s[2] = y1 + v1;
-        const float u = sat(tfA0[t] * (y1 + s[3] * b2 + s[4] * b3));
-        const float v2 = (u - s[3]) * G, y2 = v2 + s[3]; s[3] = y2 + v2;
-        const float y = K * y2;
-        const float v3 = (y - s[4]) * G, l3 = v3 + s[4]; s[4] = l3 + v3;
-        const float lp = y / (K > 0.3f ? K : 0.3f);
-        x = tfMode[t] == 3 ? lp : x - lp;
+        x = korg35(x, s + 2, tfA[t], tfG[t], tfKres[t], tfA0[t], tfMode[t] == 4);
       }
       if (drvPre[t] > 0) x = sat(x * drvPre[t]) * drvPost[t];
   return x;
@@ -714,16 +706,7 @@ void Station::renderBlock(float *o, int n) {
       for (int c = 0; c < 2; c++) {
         float &x = *ch[c];
         if (djMs) {
-          const float G = djG, K = djK, g = djg;
-          const float b2 = (K - K * G) / (1 + g), b3 = -1.0f / (1 + g);
-          float *q = djms[c];
-          const float v1 = (x - q[0]) * G, y1 = v1 + q[0]; q[0] = y1 + v1;
-          const float u = sat(djA0 * (y1 + q[1] * b2 + q[2] * b3));
-          const float v2 = (u - q[1]) * G, y2 = v2 + q[1]; q[1] = y2 + v2;
-          const float y = K * y2;
-          const float v3 = (y - q[2]) * G, l3 = v3 + q[2]; q[2] = l3 + v3;
-          const float lp = y / (K > 0.3f ? K : 0.3f);
-          x = djMode == 1 ? lp : x - lp;
+          x = korg35(x, djms[c], djG, djg, djK, djA0, djMode == 2);
         } else {
           const float v3 = x - djf2[c], v1 = djA1 * djf1[c] + djg * djA1 * v3, v2 = djf2[c] + djg * v1;
           djf1[c] = 2 * v1 - djf1[c]; djf2[c] = 2 * v2 - djf2[c];
