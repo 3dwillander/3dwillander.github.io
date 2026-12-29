@@ -68,7 +68,9 @@ struct TrackExt {
   uint8_t sidModel;             // 0 = som förut, 1 = 6581, 2 = 8580
   uint8_t mdAms, mdPms, mdSsg;  // YM2612: LFO till volym/tonhöjd, SSG-EG
   uint8_t sidMod;               // 0 ring, 1 sync, 2 ring + sync
-  uint8_t reserved[9];
+  uint8_t real;                 // 1 = som originalchippet (NES, Game Boy, SID, Mega Drive FM)
+  uint8_t opDecay[4];           // Mega Drive i äkta läge: varje operators decay, 0 = som huvud-envelopen
+  uint8_t opSus[4];             // och sustain, 0 = som huvud-envelopen
 };
 static_assert(sizeof(TrackExt) == 32, "TrackExt");
 struct GlobalExt {

@@ -410,7 +410,7 @@ const okSize = n => n === L.size || L.oldSizes.includes(n);
 // Tillägget i slutet av projektet: drive och filter-ENV per spår, scener A/B (värde + 1, 0 = inte låst), crossfadern
 const XO = { drive: 83392, fenv: 83400, scene: 83408, xfade: 83532, tx: 83536, gx: 83792 }, SCN = 62, SCT = 7;
 // v3: modulering, pump, stereo och chipval per spår (32 byte) och för hela projektet (32 byte). 0 = som förut.
-const TX = { lfo: 0, envA: 12, envD: 13, envDepth: 14, envDest: 15, duck: 16, width: 17, sidModel: 18, mdAms: 19, mdPms: 20, mdSsg: 21, sidMod: 22 };
+const TX = { lfo: 0, envA: 12, envD: 13, envDepth: 14, envDest: 15, duck: 16, width: 17, sidModel: 18, mdAms: 19, mdPms: 20, mdSsg: 21, sidMod: 22, real: 23, opDecay: 24, opSus: 28 };
 const LF = { shape: 0, rate: 1, depth: 2, dest: 3, sync: 4, retrig: 5 };
 const GX = { duckSrc: 0, duckRel: 1, limOff: 2, revType: 3, delayMode: 4, mdLfo: 5, width: 6, revPre: 7, loop: 8, loopLen: 24, cueLevel: 25, cueMix: 26 };
 const LFO_SHAPES = ["Tri", "Sinus", "Såg ↓", "Såg ↑", "Fyrk.", "S&H", "Mjuk"];
@@ -2050,13 +2050,39 @@ function svToggle(box, label, f) {
   box.append(el("label", { class: "lbl", style: "display:inline-flex;gap:6px;align-items:center;font-size:12px;margin:2px 0 8px" },
     el("input", { type: "checkbox", checked: !!sound(t, f), onchange: e => { sound(t, f, e.target.checked ? 1 : 0); svChanged(); } }), label));
 }
+// "Som originalet": chippets egna begränsningar och egenheter, valbart per spår
+const REAL_INFO = {
+  0: "Bara fyra pulsbredder (12,5, 25, 50 och 75 %) och 16 volymsteg. Tonhöjden går i chippets egna perioder, så höga toner hamnar lite fel som på en NES. Kanalerna blandas olinjärt som i 2A03 och går genom Famicoms utgångsfilter.",
+  1: "Triangeln har ingen volym: den spelar fullt eller stannar på sitt steg. Chippets perioder och olinjära mixer.",
+  2: "16 volymsteg och 2A03-mixerns kurva.",
+  3: "Vågkanalen har bara fyra volymer (100, 50, 25 och 0 %). Chippets perioder och kondensatorn som tar bort likströmmen ger Game Boy-klangen.",
+  4: "SID:s egna envelope: 16 fasta tider, linjär attack och en decay som saktar ner mot slutet, 16 sustain-steg. Med 6581 valt kommer också det typiska dunket när tonen börjar och slutar.",
+  7: "Bara chippets 16 DPCM-hastigheter, så tonhöjden hoppar i steg. Ingen volym, som på riktigt.",
+  8: "Varje operator får sin egen envelope, linjär i dB som i YM2612, och chippets 9-bitars DAC. Ställ decay och sustain per operator nedan: korta modulatorer ger smällen i FM-basar och elpianon.",
+};
+function svRealSection(t, ch, box) {
+  if (!(ch in REAL_INFO)) return;
+  box.append(el("h3", { style: "margin-top:10px" }, "SOM ORIGINALET"));
+  const on = !!tx(t, TX.real);
+  box.append(el("label", { class: "lbl", style: "display:flex;gap:6px;align-items:center;font-size:12px;margin:4px 0" },
+    el("input", { type: "checkbox", checked: on, onchange: e => { tx(t, TX.real, e.target.checked ? 1 : 0); renderSoundView(); svChanged(); } }),
+    "Låt som riktiga chippet"));
+  box.append(el("div", { class: "sv-info" }, REAL_INFO[ch]));
+  if (ch === 8 && on) {
+    const fmt = v => v ? String(v) : "som ENV";
+    for (const [name, base] of [["Decay", TX.opDecay], ["Sustain", TX.opSus]]) {
+      const kn = el("div", { class: "knobs small" }); box.append(kn);
+      for (let q = 0; q < 4; q++) svKnob(kn, `Op ${q + 1} ${name.toLowerCase()}`, () => tx(t, base + q), v => tx(t, base + q, v), { def: 0, fmt });
+    }
+  }
+}
 function svChipSection(t, ch, box) {
   box.textContent = ""; box.style.setProperty("--c", tc(t));
   const info = s => box.append(el("div", { class: "sv-info" }, s));
   const kn = el("div", { class: "knobs small" });
   if (ch === 0) { // NES puls
     info("Två pulskanaler som på NES. Pulsbredden ger färgen: smal = tunn och nasal, 50 % = ihålig fyrkant.");
-    const duty = knob(t, 0), opts = [["12,5 %", 26], ["25 %", 59], ["37,5 %", 92], ["50 %", 127]];
+    const duty = knob(t, 0), opts = tx(t, TX.real) ? [["12,5 %", 16], ["25 %", 48], ["50 %", 80], ["75 %", 112]] : [["12,5 %", 26], ["25 %", 59], ["37,5 %", 92], ["50 %", 127]];
     svButtons(box, "sv-row", opts.map(o => o[0]), i => Math.abs(duty - opts[i][1]) < 8, i => knob(t, 0, opts[i][1]));
     box.append(kn); sk(kn, "Detune (2 osc)", SO.detune, { min: -50, max: 50, def: 0 }); sk(kn, "LFO-fart (PWM)", SO.lfo);
     svToggle(box, "16 volymsteg som på riktiga chippet", SO.stepped);
@@ -2251,6 +2277,7 @@ function renderSoundView() {
     fmt: i === 0 && ch === 7 ? v => SAMPLES[Math.floor(v / 127 * 15.99)].slice(0, 9) : i === 0 && ch === 11 ? v => paulaName(paulaIdx(v)).slice(0, 9) : i === 0 && ch === 3 ? v => "våg " + (Math.floor(v / 127 * 7.99) + 1) : null }));
   $("svChipTitle").textContent = CHIPS[ch].toUpperCase();
   svChipSection(t, ch, $("svChip"));
+  svRealSection(t, ch, $("svChip"));
   const ek = $("svEnvK"); ek.textContent = "";
   sk(ek, "Attack", SO.attack); kk(ek, "Längd", 1); sk(ek, "Sustain", SO.sustain); sk(ek, "Release", SO.release);
   svBuildFilterType(t);

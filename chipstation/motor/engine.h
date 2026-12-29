@@ -61,6 +61,13 @@ struct Voice {
   const PaulaSlot *pa = nullptr; float paPos = 0, paRate = 0, paLp = 0, paL1 = 0, paL2 = 0; bool paLoopWhole = false;
   float dcX = 0, dcIn = 0, fmFb = 0, fmFb2 = 0, crushHold = 0; int crushCount = 0;
   float ssgPh = 0; int ssgCycle = 0;
+  // äkta läge
+  bool real = false;
+  float opAtt[4] = {96, 96, 96, 96}, opE[4] = {1, 1, 1, 1};   // Mega Drive: dämpning i dB per operator
+  float opDecRate[4] = {}, opSusAtt[4] = {}, opAttack = 0, opRelRate = 0;
+  float nesHp1 = 0, nesHp1x = 0, nesHp2 = 0, nesHp2x = 0, nesLp = 0, nesHpA = 0, nesHpB = 0, nesLpA = 0;
+  float gbCap = 0, gbCharge = 0.996f, sidDcX = 0, sidDcIn = 0;
+  float sidA = 0, sidD = 0, sidR = 0; int sidStage = 0;
   float peak = 0;
   uint8_t lock[4] = {NO_LOCK, NO_LOCK, NO_LOCK, NO_LOCK};
   // uträknat per kontrollblock

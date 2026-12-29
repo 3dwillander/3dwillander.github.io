@@ -15,6 +15,15 @@ static const float CHIP_GAIN[NUM_CHIPS] = {0.7f, 1, 0.6f, 0.8f, 1.5f, 1, 1, 2.4f
 // YM2612: LFO-frekvenser, AMS i dB och PMS i cent
 static const float MD_AMS[4] = {0, 1.4f, 5.9f, 11.8f};
 static const float MD_PMS[8] = {0, 3.4f, 6.7f, 10, 14, 20, 40, 80};
+// äkta lägen
+static const float NES_DUTY[4] = {0.125f, 0.25f, 0.5f, 0.75f};
+static const float NES_DPCM_HZ[16] = {4181.71f, 4709.93f, 5264.04f, 5593.04f, 6257.95f, 7046.35f, 7919.35f, 8363.42f,
+                                      9419.86f, 11186.1f, 12604.0f, 13982.6f, 16884.6f, 21306.8f, 24858.0f, 33143.9f};
+static const float SID_ATTACK_MS[16] = {2, 8, 16, 24, 38, 56, 68, 80, 100, 250, 500, 800, 1000, 3000, 5000, 8000};
+static inline bool nesChip(int c) { return c == PULSE || c == TRI || c == NOISE || c == SAMPLE; }
+// NES-mixerns kurvor, normerade till 1 vid full nivå
+static inline float nesPulse(float l) { return l > 0 ? 95.88f / (8128.0f / l + 100.0f) / 0.14934f : 0; }
+static inline float nesTnd(float l, float div, float full) { return l > 0 ? 159.79f / (div / l + 100.0f) / full : 0; }
 
 void Tables::init() {
   if (ready) return;
@@ -93,6 +102,8 @@ void Voice::noteOn(const Sound &s, int n, float velocity, bool acc, bool slide, 
   gate = true; active = true; stage = 1;
   if (!s.attack) { stage = 2; env = 1; }
   ssgPh = 0; ssgCycle = 0;
+  sidStage = 1;
+  for (int q = 0; q < 4; q++) if (!slide) opAtt[q] = 96;
   switch (s.chip) {
     case PULSE: case TRI: case WAVE: ph[0] = 0; break;
     case NOISE: lfsr = 1; break;
@@ -152,6 +163,11 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
   gain = k01(s.level) * (accent ? 1.25f : 1.0f);
   float cutoff = clamp01(k01(s.cutoff) + m.cutoff);
   fmode = s.filter; sidFilt = false;
+  real = x.real && (nesChip(s.chip) || s.chip == WAVE || s.chip == SID || s.chip == MDFM);
+  if (real && nesChip(s.chip)) {
+    nesHpA = 1.0f / (1.0f + TWO_PI * 37.0f / sr);
+    nesLpA = 1.0f - expf(-TWO_PI * fminf(14000.0f, 0.45f * sr) / sr);
+  }
   const float nyq = 0.45f * sr;
   auto hzInc = [&](float hz) { return (hz < nyq ? hz : nyq) / sr * 4294967296.0f; };
 
@@ -161,11 +177,21 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
       pitch += punch * 36 * drop;
       inc[0] = hzInc(noteHz(pitch));
       if (s.detune) inc[1] = inc[0] * exp2f(s.detune / 1200.0f * 8);
+      if (real) {
+        // 2A03: fyra pulsbredder och en 11-bitars period
+        int d = (int)(tone * 3.99f + motion * 2.0f * lfo); d = d < 0 ? 0 : d > 3 ? 3 : d;
+        duty = NES_DUTY[d];
+        auto q = [&](float hz) { int t = (int)lroundf(1789773.0f / (16.0f * hz)) - 1; t = t < 8 ? 8 : t > 2047 ? 2047 : t; return hzInc(1789773.0f / (16.0f * (t + 1))); };
+        const float hz = noteHz(pitch);
+        inc[0] = q(hz);
+        if (s.detune) inc[1] = q(hz * exp2f(s.detune / 1200.0f * 8));
+      }
       break;
     case TRI:
       toneF = 1 + tone * 5;
       pitch += motion * 0.8f * lfo + punch * 48 * drop;
       inc[0] = hzInc(noteHz(pitch));
+      if (real) { int t = (int)lroundf(1789773.0f / (32.0f * noteHz(pitch))) - 1; t = t < 2 ? 2 : t > 2047 ? 2047 : t; inc[0] = hzInc(1789773.0f / (32.0f * (t + 1))); }
       break;
     case NOISE: {
       int i = (int)lroundf(15 - tone * 15 - (baseNote - 60) / 3.0f - punch * 10 * drop + motion * 3 * lfo);
@@ -178,6 +204,12 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
       toneF = tone;
       pitch += motion * 0.8f * lfo + punch * 36 * drop;
       inc[0] = hzInc(noteHz(pitch));
+      if (real) {
+        // Game Boy: 11-bitars period för vågkanalen och kondensatorns högpass
+        int t = (int)lroundf(2048.0f - 65536.0f / noteHz(pitch)); t = t < 0 ? 0 : t > 2047 ? 2047 : t;
+        inc[0] = hzInc(65536.0f / (2048 - t));
+        gbCharge = powf(0.999958f, 4194304.0f / sr);
+      }
       break;
     case SID: {
       duty = 0.5f - 0.45f * motion * (0.5f + 0.5f * lfo);
@@ -187,6 +219,13 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
       const float hz = noteHz(pitch);
       inc[0] = hzInc(hz);
       const int mode = x.sidMod;
+      if (real) {
+        // SID:s egna ADSR-tider (16 steg), decay och release tre gånger längre
+        auto idx = [](int v) { return (int)lroundf(v / 127.0f * 15); };
+        sidA = 1.0f / (SID_ATTACK_MS[idx(s.attack)] * 0.001f * sr);
+        sidD = 1.0f / (SID_ATTACK_MS[idx((int)lroundf(len * 127))] * 0.003f * sr);
+        sidR = 1.0f / (SID_ATTACK_MS[idx(s.release)] * 0.003f * sr);
+      }
       if (mode == 0) { if (s.ring) inc[1] = inc[0] * (1 + s.ring / 32.0f); }
       else {
         // sync: ljudet går fortare än grundtonen och börjar om varje varv. Ring och Smäll drar upp det.
@@ -215,6 +254,12 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
     }
     case SAMPLE:
       smpRate = 33144.0f * exp2f((baseNote - 60 + s.octave * 12 + m.pitch + punch * 24 * drop) / 12.0f) / sr;
+      if (real) {
+        // 2A03 har bara 16 DPCM-hastigheter
+        const float want = smpRate * sr; int best = 15; float bd = 1e9f;
+        for (int r = 0; r < 16; r++) { const float d = fabsf(log2f(NES_DPCM_HZ[r] / want)); if (d < bd) { bd = d; best = r; } }
+        smpRate = NES_DPCM_HZ[best] / sr;
+      }
       break;
     case MDFM: {
       fmIndex = 2 * motion * (0.5f + 0.5f * lfo) + tone * 4 + punch * drop * 8;
@@ -250,6 +295,20 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
       const float g = noteHz(pitch) * vib, h = k01(s.res[7]) * 0.004f;
       static const float SPR[4] = {-1.5f, -0.5f, 0.5f, 1.5f};
       for (int k = 0; k < 4; k++) inc[k] = fminf(hzInc(g * MD_MUL[s.res[k] & 15] * (1 + SPR[k] * h)), 0.45f * 4294967296.0f);
+      if (real) {
+        // YM2612: varje operator har sin egen envelope, linjär i dB
+        const float atk = 0.0005f + k01(s.attack) * k01(s.attack) * 2.0f;
+        opAttack = 1.0f - expf(-4.0f / (atk * sr));
+        const float rel = 0.004f + k01(s.release) * k01(s.release) * 3.0f;
+        opRelRate = 96.0f / (rel * 4.0f * sr);
+        for (int q = 0; q < 4; q++) {
+          const float d = x.opDecay[q] ? k01(x.opDecay[q]) : len;
+          opDecRate[q] = 96.0f / ((0.005f + d * d * 6.0f) * sr);
+          const float su = x.opSus[q] ? (x.opSus[q] - 1) / 126.0f : sustain;
+          const int sl = (int)lroundf((1 - su) * 15);
+          opSusAtt[q] = sl >= 15 ? 96.0f : sl * 3.0f;
+        }
+      }
       break;
     }
     case MDPSG: {
@@ -330,11 +389,19 @@ float Voice::osc(const Sound &s, const TrackExt &x, const Project &p) {
         float u2 = u - duty; if (u2 < 0) u2 += 1;
         w -= polyBlep(u2, du);
         ph[1] += (uint32_t)inc[1];
-        v = 0.6f * (v + w);
-      }
+        if (real) { const float L = roundf(env * vel * 15); v = 0.6f * nesPulse(L * (v + w + 2) * 0.5f); }
+        else v = 0.6f * (v + w);
+      } else if (real) { const float L = roundf(env * vel * 15); v = nesPulse(L * (v + 1) * 0.5f); }
       break;
     }
     case TRI: {
+      if (real) {
+        // ingen volym i triangeln: den spelar fullt eller står still på sitt steg
+        const int i = ph[0] >> 27;
+        v = nesTnd((float)(i < 16 ? 15 - i : i - 16), 8227.0f, 0.24638f);
+        if (env > 0.02f) ph[0] += (uint32_t)inc[0];
+        break;
+      }
       const int i = ph[0] >> 27;
       v = clampf(((i < 16 ? 15 - i : i - 16) / 7.5f - 1.0f) * toneF, -1, 1);
       ph[0] += (uint32_t)inc[0];
@@ -348,11 +415,18 @@ float Voice::osc(const Sound &s, const TrackExt &x, const Project &p) {
         lfsr = (lfsr >> 1) | (fb << 14);
         noiseOut = (lfsr & 2) ? -1.0f : 1.0f;
       }
-      v = noiseOut;
+      v = real ? nesTnd(noiseOut > 0 ? roundf(env * vel * 15) : 0, 12241.0f, 0.17444f) : noiseOut;
       break;
     case WAVE: {
       const int w = (int)(toneF * 7.99f) & 7;
-      v = p.gbWave[w][ph[0] >> 27] / 7.5f - 1.0f;
+      if (real) {
+        // vågkanalen har bara fyra volymer: 100, 50, 25 och 0 % (bitarna skiftas)
+        const float l = env * vel; const int sh = l >= 0.75f ? 0 : l >= 0.375f ? 1 : l >= 0.125f ? 2 : 4;
+        const int smp = (p.gbWave[w][ph[0] >> 27] & 15) >> sh;
+        const float in = smp / 7.5f;
+        const float o = in - gbCap; gbCap = in - o * gbCharge;
+        v = o;
+      } else v = p.gbWave[w][ph[0] >> 27] / 7.5f - 1.0f;
       ph[0] += (uint32_t)inc[0];
       break;
     }
@@ -450,24 +524,26 @@ float Voice::osc(const Sound &s, const TrackExt &x, const Project &p) {
         smpLevel = smpLevel < 0 ? 0 : smpLevel > 127 ? 127 : smpLevel;
         smpBit++;
       }
-      v = (smpLevel - 64) / 64.0f;
+      v = real ? nesTnd((float)smpLevel, 22638.0f, 0.57414f) : (smpLevel - 64) / 64.0f;
       break;
     case MDFM: {
       const float t = fmIndex, l1 = opLvl[0], l2 = opLvl[1], l3 = opLvl[2], fbA = k01(s.ring) * 1.5f;
+      const float E0 = opE[0], E1 = opE[1], E2 = opE[2], E3 = opE[3];
+      const int alg = s.wave & 7;
       float acc = 0;
       for (int o = 0; o < 2; o++) {
-        const float o1 = sinT(ph[0], fbA * (fmFb + fmFb2) * 0.5f);
+        const float o1 = sinT(ph[0], fbA * (fmFb + fmFb2) * 0.5f) * E0;
         fmFb2 = fmFb; fmFb = o1;
-        float out;
-        switch (s.wave & 7) {
-          case 0: { const float o2 = sinT(ph[1], t * l1 * o1), o3 = sinT(ph[2], t * l2 * o2); out = sinT(ph[3], t * l3 * o3); break; }
-          case 1: { const float o3 = sinT(ph[2], t * (o1 * l1 + l2 * sinT(ph[1], 0))); out = sinT(ph[3], t * l3 * o3); break; }
-          case 2: { const float o3 = sinT(ph[2], t * l2 * sinT(ph[1], 0)); out = sinT(ph[3], t * (o1 * l1 + l3 * o3)); break; }
-          case 3: { const float o2 = sinT(ph[1], t * l1 * o1); out = sinT(ph[3], t * (o2 * l2 + l3 * sinT(ph[2], 0))); break; }
-          case 4: { const float o2 = sinT(ph[1], t * l1 * o1); out = (o2 * l2 + sinT(ph[3], t * l3 * sinT(ph[2], 0))) / (l2 + 1); break; }
-          case 5: { const float o2 = sinT(ph[1], t * l1 * o1), o3 = sinT(ph[2], t * l1 * o1), o4 = sinT(ph[3], t * l1 * o1); out = (o2 * l2 + l3 * o3 + o4) / (l2 + 1 + l3); break; }
-          case 6: { const float o2 = sinT(ph[1], t * l1 * o1); out = (o2 * l2 + l3 * sinT(ph[2], 0) + sinT(ph[3], 0)) / (l2 + 1 + l3); break; }
-          default: out = (sinT(ph[2], 0) * l3 + o1 * l1 + l2 * sinT(ph[1], 0) + sinT(ph[3], 0)) / (l1 + 1 + l2 + l3); break;
+        float o2, o3, o4, out;
+        switch (alg) {
+          case 0: o2 = sinT(ph[1], t * l1 * o1) * E1; o3 = sinT(ph[2], t * l2 * o2) * E2; o4 = sinT(ph[3], t * l3 * o3) * E3; out = o4; break;
+          case 1: o2 = sinT(ph[1], 0) * E1; o3 = sinT(ph[2], t * (o1 * l1 + l2 * o2)) * E2; o4 = sinT(ph[3], t * l3 * o3) * E3; out = o4; break;
+          case 2: o2 = sinT(ph[1], 0) * E1; o3 = sinT(ph[2], t * l2 * o2) * E2; o4 = sinT(ph[3], t * (o1 * l1 + l3 * o3)) * E3; out = o4; break;
+          case 3: o2 = sinT(ph[1], t * l1 * o1) * E1; o3 = sinT(ph[2], 0) * E2; o4 = sinT(ph[3], t * (o2 * l2 + l3 * o3)) * E3; out = o4; break;
+          case 4: o2 = sinT(ph[1], t * l1 * o1) * E1; o3 = sinT(ph[2], 0) * E2; o4 = sinT(ph[3], t * l3 * o3) * E3; out = (o2 * l2 + o4) / (l2 + 1); break;
+          case 5: o2 = sinT(ph[1], t * l1 * o1) * E1; o3 = sinT(ph[2], t * l1 * o1) * E2; o4 = sinT(ph[3], t * l1 * o1) * E3; out = (o2 * l2 + l3 * o3 + o4) / (l2 + 1 + l3); break;
+          case 6: o2 = sinT(ph[1], t * l1 * o1) * E1; o3 = sinT(ph[2], 0) * E2; o4 = sinT(ph[3], 0) * E3; out = (o2 * l2 + l3 * o3 + o4) / (l2 + 1 + l3); break;
+          default: o2 = sinT(ph[1], 0) * E1; o3 = sinT(ph[2], 0) * E2; o4 = sinT(ph[3], 0) * E3; out = (o3 * l3 + o1 * l1 + l2 * o2 + o4) / (l1 + 1 + l2 + l3); break;
         }
         acc += out;
         for (int q = 0; q < 4; q++) ph[q] += (uint32_t)(inc[q] * 0.5f);
@@ -548,7 +624,31 @@ float Voice::osc(const Sound &s, const TrackExt &x, const Project &p) {
 
 float Voice::render(const Sound &s, const TrackExt &x, const Project &p) {
   if (!active) return 0;
-  switch (stage) {
+  if (real && s.chip == SID) {
+    // SID: linjär attack, decay och release som går långsammare ju lägre nivån är, 8-bitars nivå och 16 sustain-steg
+    const float sus = roundf(sustain * 15) / 15.0f;
+    const float lv = env, div = lv > 93 / 255.0f ? 1 : lv > 54 / 255.0f ? 2 : lv > 26 / 255.0f ? 4 : lv > 14 / 255.0f ? 8 : lv > 6 / 255.0f ? 16 : 30;
+    if (!gate) { env -= sidR / div; if (env <= 0) { kill(); return 0; } }
+    else if (sidStage == 1) { env += sidA; if (env >= 1) { env = 1; sidStage = 2; } }
+    else { env -= sidD / div; if (env < sus) env = sus; }
+    stage = gate ? 2 : 4;
+  } else if (real && s.chip == MDFM) {
+    // varje operator för sig. Rösten tystnar när alla operatorer är nere
+    bool alive = false;
+    for (int q = 0; q < 4; q++) {
+      float &a = opAtt[q];
+      if (!gate) a += opRelRate;
+      else if (sidStage == 1) { a -= (a + 0.5f) * opAttack; if (a <= 0.01f) a = 0; }
+      else if (a < opSusAtt[q]) { a += opDecRate[q]; if (a > opSusAtt[q]) a = opSusAtt[q]; }
+      if (a > 96) a = 96;
+      opE[q] = a >= 96 ? 0 : expf(-a * 0.115129f);
+      alive = alive || a < 90;
+    }
+    if (gate && sidStage == 1) { bool up = true; for (int q = 0; q < 4; q++) up = up && opAtt[q] <= 0.01f; if (up) sidStage = 2; }
+    stage = gate ? 2 : 4;
+    if (!alive && sidStage != 1) { kill(); return 0; }
+    env = 1;
+  } else switch (stage) {
     case 1: env += attackRate; if (env >= 1) { env = 1; stage = 2; } break;
     case 2: env += (sustain - env) * decayCoef; if (sustain <= 0.0001f && env < 0.0005f) { kill(); return 0; } if (fabsf(env - sustain) < 0.001f) stage = 3; break;
     case 3: env = sustain; break;
@@ -558,6 +658,20 @@ float Voice::render(const Sound &s, const TrackExt &x, const Project &p) {
   if (!active) return 0;
   // chipens volymsteg
   float e = env;
+  if (real) {
+    if (nesChip(s.chip) || s.chip == WAVE) e = 1;          // volymen sitter redan i chippets egna nivåer
+    if (nesChip(s.chip)) {
+      // Famicoms utgång: högpass cirka 37 Hz och lågpass 14 kHz tar bort likströmmen från de enkelriktade nivåerna
+      const float y1 = nesHpA * (nesHp1 + v - nesHp1x); nesHp1x = v; nesHp1 = y1;
+      nesLp += (y1 - nesLp) * nesLpA; v = nesLp * 2.0f;
+    }
+    if (s.chip == SID && sid6581) {
+      // 6581: vågformens likström följer envelopen och ger det typiska dunket
+      const float d = (v + 0.35f) * e;
+      sidDcX = d - sidDcIn + sidDcX * 0.9993f; sidDcIn = d;
+      v = sidDcX; e = 1;
+    }
+  }
   switch (s.chip) {
     case MDFM: break;
     case MDPSG: if (e > 0.0001f) { const int q = (int)lroundf(log10f(e) * -20.0f * 0.5f); e = q > 14 ? 0 : expf(-q * 2 / 20.0f * 2.302585f); } else e = 0; break;
@@ -600,8 +714,8 @@ float Voice::render(const Sound &s, const TrackExt &x, const Project &p) {
     if (++crushCount >= (s.crush >> 4) + 1) { crushCount = 0; const float lv = (1 - k01(s.crush)) * 30 + 2; crushHold = roundf(v * lv) / lv; }
     v = crushHold;
   }
-  if (s.chip == MDFM && s.stepped) v = (v >= 0 ? 0.0035f : -0.0035f) + roundf(v * 255.0f) / 255.0f;
-  const float o = v * e * vel * gain * CHIP_GAIN[s.chip % NUM_CHIPS];
+  if (s.chip == MDFM && (s.stepped || real)) v = (v >= 0 ? 0.0035f : -0.0035f) + roundf(v * 255.0f) / 255.0f;
+  const float o = v * e * ((real && (nesChip(s.chip) || s.chip == WAVE)) ? 1.0f : vel) * gain * CHIP_GAIN[s.chip % NUM_CHIPS];
   const float a = fabsf(o);
   if (a > peak) peak = a;
   return o;
