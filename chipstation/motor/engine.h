@@ -1,4 +1,4 @@
-// engine.h - Chipstationens ljudmotor: tolv chip, sequencer, mixer, effekter och performance.
+// engine.h - Chipstationens ljudmotor: femton chip, sequencer, mixer, effekter och performance.
 // Samma kod ska köras i webbläsaren (wasm) och i Teensyn.
 #pragma once
 #include <math.h>
@@ -50,6 +50,8 @@ inline float korg35(float x, float *s, float G, float g, float K, float a0, bool
   return y / (K > 0.001f ? K : 0.001f);
 }
 
+// SNES-ekot: 24 kHz, upp till 240 ms. En buffert per spår plus LYSSNA
+constexpr int SNES_ECHO = 6000;
 struct PaulaSlot { const int8_t *data; uint32_t len, loopStart, loopLen; float baseHz; };
 
 struct Tables {
@@ -57,6 +59,9 @@ struct Tables {
   float wt[16][64];
   float wtMip[16][6][256];      // bandbegränsade wavetables: 32, 16, 8, 4, 2, 1 övertoner
   float ymEnv[32]; float ymDc;
+  float opl[8][1024];           // OPL3:s åtta vågformer
+  float pce[16][32];            // PC Engine: 16 egna vågor, 32 steg i 5 bitar
+  float gauss[512];             // S-DSP:s gaussiska interpolation
   PaulaSlot paula[PAULA_SLOTS];
   int8_t paulaUser[PAULA_USER][PAULA_USER_MAX];
   bool ready = false;
@@ -80,6 +85,12 @@ struct Voice {
   const uint8_t *smpData = nullptr; uint32_t smpBit = 0, smpEnd = 0, smpStartBit = 0; float smpAcc = 0; int smpLevel = 64; bool smpLoop = false;
   // Amiga
   const PaulaSlot *pa = nullptr; float paPos = 0, paRate = 0, paLp = 0, paL1 = 0, paL2 = 0; bool paLoopWhole = false;
+  // SNES: BRR avkodas i farten, ett block i taget, precis som i S-DSP
+  const uint8_t *brr = nullptr; int brrBlocks = 0, brrLoop = -1, brrPos = 0, brrN = 16; int brrP1 = 0, brrP2 = 0; int16_t brrBuf[16] = {};
+  float snH[4] = {}, snPos = 0, snRate = 0, snMod = 0; bool snEnd = false; int snTail = 0;
+  // och ekot: ringbuffert, 8-tappars FIR
+  int16_t *eBuf = nullptr; int eW = 0, eLen = 3840, ePhase = 0, eLeft = 0, eFir = 0; float eAmt = 0, eFb = 0, eAcc = 0, eOut = 0, eOutP = 0, eH[8] = {}; int eHp = 0;
+  uint32_t oplNoise = 1; float sr2 = 24000;
   float dcX = 0, dcIn = 0, fmFb = 0, fmFb2 = 0, crushHold = 0; int crushCount = 0;
   float ssgPh = 0; int ssgCycle = 0;
   // äkta läge
@@ -106,6 +117,10 @@ struct Voice {
   void control(const Sound &s, const TrackExt &x, const Project &p, float sr, const Mods &m, float mdLfo);
   float osc(const Sound &s, const TrackExt &x, const Project &p);
   float render(const Sound &s, const TrackExt &x, const Project &p);
+  bool live() const { return active || eLeft > 0; }    // ekot klingar ut efter att tonen har tystnat
+  float snesNext();
+  float snesEcho(float in);
+  float dry(const Sound &s, const TrackExt &x, const Project &p);
 };
 
 struct DelayLine {
@@ -221,6 +236,7 @@ private:
   void auTick();
   void auTrig(int note, int vel, const uint8_t *lock, uint8_t flags, int gate);
   Voice auVoice;
+  int16_t snesEchoBuf[TRACKS + 1][SNES_ECHO];
   uint32_t auSub = 0; float auAcc = 0; int32_t auGateLeft = 0; int auArpIdx = 0, auArpDir = 1;
   uint8_t auRatchetLeft = 0, auRatchetEvery = 0, auRatchetCount = 0; const Step *auRatchetStep = nullptr;
   uint8_t auHeld[8] = {}; int auNHeld = 0;

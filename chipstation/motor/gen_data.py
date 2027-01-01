@@ -46,5 +46,8 @@ for k in range(16):
     b = open(R+f'paula{k}.bin','rb').read(); tab.append((len(pa), len(b))); pa += [x - 256 if x > 127 else x for x in b]
 out += arr('PAULA_DATA', pa, 'int8_t')
 out += 'static const uint32_t PAULA_TAB[16][2] = {' + ','.join('{%d,%d}' % t for t in tab) + '};\n'
+out += arr('SNES_BRR', open(R+'snes.bin','rb').read())
+st = [l.split() for l in open(R+'snes.tab')]
+out += 'static const int32_t SNES_TAB[16][4] = {' + ','.join('{%s}' % ','.join(l) for l in st) + '};\n'   # start, antal block, loopblock (-1 = ingen), takt vid C4
 open('data.h','w').write(out)
 print(len(out))

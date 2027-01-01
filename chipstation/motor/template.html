@@ -348,7 +348,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   <div class="songline" id="songLine"></div>
 </section>
 <div id="toast"></div>
-<div id="start"><div class="logo" style="font-size:28px">CHIP<b>STATION</b></div><button id="startBtn">Starta ljudet</button><div class="hint">Åtta spår · NES · Game Boy · SID · wavetable · FM · STEG och PERFORMANCE</div></div>
+<div id="start"><div class="logo" style="font-size:28px">CHIP<b>STATION</b></div><button id="startBtn">Starta ljudet</button><div class="hint">Åtta spår · 15 chip · NES, SID, SNES, OPL3 och fler</div></div>
 <input type="file" id="fileIn" accept=".chs" class="hidden">
 
 <script>
@@ -359,19 +359,31 @@ const WASI = { wasi_snapshot_preview1: { random_get: () => 0 } };
 
 // ==================== Konstanter ====================
 const TRACKS = 8, STEPS = 64, CLIPS = 16, PATTERNS = 16;
-const CHIPS = ["NES puls", "NES triangel", "NES brus", "Game Boy", "SID", "Wavetable", "FM", "Sampling", "MD FM", "MD PSG", "Atari ST", "Amiga"];
-const CHIP_SHORT = ["PULS", "TRI", "BRUS", "GB", "SID", "WT", "FM", "SMP", "MDFM", "PSG", "ST", "AMIGA"];
+const CHIPS = ["NES puls", "NES triangel", "NES brus", "Game Boy", "SID", "Wavetable", "FM", "Sampling", "MD FM", "MD PSG", "Atari ST", "Amiga", "OPL3", "SNES", "PC Engine"];
+const CHIP_SHORT = ["PULS", "TRI", "BRUS", "GB", "SID", "WT", "FM", "SMP", "MDFM", "PSG", "ST", "AMIGA", "OPL", "SNES", "PCE"];
 const KNOB_NAMES = [
   ["Pulsbredd", "Längd", "PWM", "Pitchfall"], ["Skärpa", "Längd", "Vibrato", "Pitchfall"],
   ["Tonhöjd", "Längd", "Svaj", "Pitchfall"], ["Vågform", "Längd", "Vibrato", "Pitchfall"],
   ["Filter", "Längd", "PWM-svep", "Filtersmäll"], ["Position", "Längd", "Svep", "Pitchfall"],
   ["Färg", "Längd", "Rörelse", "Smäll"], ["Sampling", "Längd", "Start", "Pitch"],
   ["Färg", "Längd", "Rörelse", "Smäll"], ["Färg", "Längd", "Vibrato", "Pitchfall"],
-  ["Färg", "Längd", "Vibrato", "Pitchfall"], ["Sampling", "Längd", "Start", "Pitchfall"]];
+  ["Färg", "Längd", "Vibrato", "Pitchfall"], ["Sampling", "Längd", "Start", "Pitchfall"],
+  ["Färg", "Längd", "Rörelse", "Smäll"], ["Instrument", "Längd", "Eko", "Pitchfall"], ["Vågform", "Längd", "FM", "Pitchfall"]];
 const WAVE_NAMES = [null, null, ["Lång", "Kort (metall)"], null, ["Triangel", "Såg", "Puls", "Brus", "Såg+tri", "Puls+såg", "Puls+tri", "Puls+såg+tri"],
   ["Bank A", "Bank B"], ["½", "1", "2", "3", "4", "5", "7", "√2 (metall)", "3,5 (klocka)"], null,
   ["Alg 0", "Alg 1", "Alg 2", "Alg 3", "Alg 4", "Alg 5", "Alg 6", "Alg 7"], ["Fyrkant", "Tonat brus", "Vitt brus"],
-  ["Fyrkant", "Fyrkant+brus", "Brus", "Buzzer såg", "Buzzer triangel", "Sync-buzzer"], null];
+  ["Fyrkant", "Fyrkant+brus", "Brus", "Buzzer såg", "Buzzer triangel", "Sync-buzzer"], null,
+  ["1→2", "1 + 2", "1→2→3→4", "1→2 + 3→4", "1 + 2→3→4", "1 + 2→3 + 4", "Virvel", "Hihat / cymbal"], null, ["Egna vågor", "Bank A", "Bank B", "Brus"]];
+// OPL3: hur operatorerna är kopplade, vilka som hörs och vad läget passar till
+const OPL_INFO = ["två operatorer: klassiskt AdLib-ljud, basar och leads", "två operatorer bredvid varandra: orgel och mjuka toner", "fyra i kedja: mest övertoner, syra och metall", "två par: elpiano, klockor, fylliga leads",
+  "en ren ton plus en kedja av tre: gurgel och metall", "tre hörbara: orgel och pad", "chippets egen virvel: Färg går från trumma till brus", "chippets egen cymbal: Färg går från hihat till cymbal"];
+const OPL_CAR = [[1], [0, 1], [3], [1, 3], [0, 3], [0, 2, 3], [0, 1], [0, 1]];
+const OPL_OPS = [2, 2, 4, 4, 4, 4, 2, 2];
+const OPL_WF = ["Sinus", "Halv", "Likriktad", "Kvarts", "Dubbel", "Dubbel likr.", "Fyrkant", "Logsåg"];
+const OPL_MUL = ["×1", "×½", "×2", "×3", "×4", "×5", "×6", "×7", "×8", "×9", "×10", "×10", "×12", "×12", "×15", "×15"];
+const SNES_NAMES = ["Stråkar", "Kör", "Flöjt", "Harpa", "Klockspel", "Elpiano", "Slapbas", "Synthbas", "Brass", "Panflöjt", "Marimba", "Distgitarr", "Puka", "Kick", "Virvel", "Glaspad"];
+const SNES_FIR = ["Rent", "Mörkare", "Ljusare", "Ihåligt"];
+const PCE_RATIO = ["½", "1", "1½", "2", "3", "4", "5", "7"];
 const YM_INFO = ["Färg = SID-voice: en andra grind lite isär som gör att pulsen rör sig (Atari-demoscenens trick).", "Färg = brusets period. Ton och brus blandas som på chippet.",
   "Färg = brusets tonhöjd.", "Buzzer: chippets envelope spelas som en sågvåg på tonens frekvens. Färg blandar in fyrkanten.", "Buzzer i triangelform: mjukare och djupare. Färg blandar in fyrkanten.",
   "Sync-buzzer: envelopen börjar om varje period, Färg drar den snabbare. Ger hard sync-svep, perfekt för psy."];
@@ -383,6 +395,7 @@ const paulaName = i => i < 16 ? PAULA_NAMES[i] : (US[i - 16] ? US[i - 16].name :
 const MD_ALGS = [["1→2→3→4", "kedja: mest övertoner, basar och leads"], ["(1+2)→3→4", "två modulatorer in i kedjan"], ["(1 + 2→3)→4", "blandad: elpiano, brass"], ["(1→2 + 3)→4", "klassisk Genesis-bas"],
   ["1→2 + 3→4", "två par: elpiano, slap, leads"], ["1→(2, 3, 4)", "en modulator till tre bärare: fett och brett"], ["1→2 + 3 + 4", "mest bärare: orgel och pad"], ["1 + 2 + 3 + 4", "additiv: orgel"]];
 const MD_CARRIERS = [[3], [3], [3], [3], [1, 3], [1, 2, 3], [1, 2, 3], [0, 1, 2, 3]];
+const snesName = i => i < 16 ? SNES_NAMES[i] : paulaName(i);
 const FILTER_NAMES = ["Av", "Lågpass", "Bandpass", "Högpass", "MS-20 LP", "MS-20 HP"];
 const MDMUL_NAMES = ["×1", "×½", "×2", "×3", "×4", "×5", "×6", "×7", "×8", "×9", "×10", "×11", "×12", "×13", "×14", "×15"];
 const CATS = ["Bas", "Lead", "Arp", "Trummor", "Psy", "FX", "Keys", "★ Mina"];
@@ -611,7 +624,8 @@ function isDrum(t) {
   if (U.view[t] != null) return U.view[t] === "drum";
   const ch = sound(t, SO.chip);
   return ch === 2 || ch === 7 || (ch === 1 && knob(t, 3) > 70) || (ch === 9 && sound(t, SO.wave) % 3 > 0)
-    || (ch === 10 && [1, 2].includes(sound(t, SO.wave) % 6)) || (ch === 11 && paulaIdx(knob(t, 0)) < 6);
+    || (ch === 10 && [1, 2].includes(sound(t, SO.wave) % 6)) || (ch === 11 && paulaIdx(knob(t, 0)) < 6)
+    || (ch === 12 && (sound(t, SO.wave) & 7) >= 6) || (ch === 13 && [12, 13, 14].includes(paulaIdx(knob(t, 0)))) || (ch === 14 && (sound(t, SO.wave) & 3) === 3);
 }
 function scaleNotes() { return SCALES[proj(PO.scale)][1]; }
 function inScale(n) { return (scaleNotes() >> ((n - proj(PO.root) + 120) % 12)) & 1; }
@@ -1126,11 +1140,25 @@ function curPresetName(t) {
   const p = presetList.find(q => q.sound.every((v, i) => v === snd[i] || (i >= 2 && i < 6)));
   return p ? p.name : null;
 }
+// De nya chippen läser andra inställningar ur samma plats: börja om från något som låter
+function chipDefaults(t, from, to) {
+  if (from === to) return;
+  const nu = c => c >= 12;
+  if (!nu(from) && !nu(to)) return;
+  if (to === 8 && from === 12) { for (let k = 0; k < 4; k++) sound(t, SO.res + k, sound(t, SO.res + k) & 15); return; }
+  if (to === 12 && from === 8) { sound(t, SO.wave, 2); return; }
+  for (let k = 0; k < 8; k++) sound(t, SO.res + k, 0);
+  sound(t, SO.ring, to === 12 ? 30 : 0);
+  sound(t, SO.wave, to === 14 ? 1 : to === 4 ? 1 : 0);
+  if (to === 13) { sound(t, SO.res + 1, 10); sound(t, SO.res + 2, 60); sound(t, SO.res + 3, 1); }
+}
+const toneFmt = ch => ch === 7 ? v => SAMPLES[Math.floor(v / 127 * 15.99)].slice(0, 9) : ch === 11 ? v => paulaName(paulaIdx(v)).slice(0, 9) : ch === 13 ? v => snesName(paulaIdx(v)).slice(0, 10)
+  : ch === 3 || ch === 14 ? v => "våg " + (Math.floor(v / 127 * 7.99) + 1) : null;
 function renderPicker(t, chips, cats, pr) {
   const ch = sound(t, SO.chip);
   // chip
   chips.textContent = "";
-  CHIPS.forEach((n, i) => chips.append(el("button", { class: i === ch ? "on" : "", onclick: () => { sound(t, SO.chip, i); if (i === 4 && !sound(t, SO.filter)) sound(t, SO.filter, 1); renderAll(); audition(t, { note: (defaultOct(t) + 1) * 12 + 12 + proj(PO.root), vel: 110 }); } }, n)));
+  CHIPS.forEach((n, i) => chips.append(el("button", { class: i === ch ? "on" : "", onclick: () => { chipDefaults(t, ch, i); sound(t, SO.chip, i); if (i === 4 && !sound(t, SO.filter)) sound(t, SO.filter, 1); renderAll(); audition(t, { note: (defaultOct(t) + 1) * 12 + 12 + proj(PO.root), vel: 110 }); } }, n)));
   // kategorier och ljudkort
   cats.textContent = "";
   // bara valt chip, om man inte slagit på "Alla chip"
@@ -1181,7 +1209,7 @@ function renderSound() {
         if (locked) { const y = stepGet(t, U.pat, tgt); y.lock[i] = v; stepPut(t, U.pat, tgt, y); drawGrid(); renderInspector(); }
         else knob(t, i, v);
       },
-      fmt: i === 0 && ch === 7 ? v => SAMPLES[Math.floor(v / 127 * 15.99)].slice(0, 9) : i === 0 && ch === 11 ? v => paulaName(paulaIdx(v)).slice(0, 9) : i === 0 && ch === 3 ? v => "våg " + (Math.floor(v / 127 * 7.99) + 1) : (has ? v => v + " 🔒" : null),
+      fmt: i === 0 && toneFmt(ch) ? toneFmt(ch) : (has ? v => v + " 🔒" : null),
     }));
   });
   // mer
@@ -1189,13 +1217,13 @@ function renderSound() {
   const K = (label, f, opts = {}) => more.append(makeKnob({ label, color: col, get: () => sound(t, f), set: v => sound(t, f, v), ...opts }));
   K("Attack", SO.attack); K("Sustain", SO.sustain); K("Release", SO.release); K("Volym", SO.level);
   K("Cutoff", SO.cutoff); K("Reso", SO.reso); K("Drive", SO.drive); K("Crush", SO.crush);
-  K("Vibrato", SO.vib); K("LFO-fart", SO.lfo); K("Glid", SO.glide); K(ch === 6 || ch === 8 ? "Återkoppl." : "Ring", SO.ring);
+  K("Vibrato", SO.vib); K("LFO-fart", SO.lfo); K("Glid", SO.glide); K(ch === 6 || ch === 8 || ch === 12 ? "Återkoppl." : ch === 13 ? "PMOD" : ch === 14 ? "FM-takt" : "Ring", SO.ring);
   K("Oktav", SO.octave, { min: -3, max: 3, def: 0 }); K("Detune", SO.detune, { min: -50, max: 50, def: 0 }); K("Arp-fart", SO.arpRate);
   const sel = $("moreSel"); sel.textContent = "";
   const select = (label, vals, cur, set) => { const s = el("select", { onchange: e => { set(+e.target.value); renderSound(); } }, vals.map((v, i) => el("option", { value: i, selected: i === cur }, v))); return el("label", { class: "lbl" }, label + " ", s); };
   sel.append(select("Filter", FILTER_NAMES, sound(t, SO.filter), v => sound(t, SO.filter, v)));
   sel.append(select("Arp", ARPS, sound(t, SO.arp), v => sound(t, SO.arp, v)));
-  if (WAVE_NAMES[ch]) sel.append(select(ch === 6 ? "Förhållande" : "Våg", WAVE_NAMES[ch], sound(t, SO.wave) % WAVE_NAMES[ch].length, v => sound(t, SO.wave, v)));
+  if (WAVE_NAMES[ch]) sel.append(select(ch === 6 ? "Förhållande" : ch === 12 ? "Koppling" : "Våg", WAVE_NAMES[ch], sound(t, SO.wave) % WAVE_NAMES[ch].length, v => sound(t, SO.wave, v)));
   sel.append(el("label", { class: "lbl" }, el("input", { type: "checkbox", checked: !!sound(t, SO.stepped), onchange: e => sound(t, SO.stepped, e.target.checked ? 1 : 0) }), " 16 volymsteg (äkta chip)"));
   // mix
   const mix = $("mixKnobs"); mix.textContent = "";
@@ -1228,6 +1256,7 @@ function clearLocks() {
 function padDefs(t) {
   if (sound(t, SO.chip) === 7) return SAMPLES.map((n, i) => ({ label: n, note: 60, lock: i * 8 + 4 }));
   if (sound(t, SO.chip) === 11 && isDrum(t)) return PAULA_NAMES.map((n, i) => ({ label: n, note: 60, lock: paulaK(i) }));
+  if (sound(t, SO.chip) === 13 && isDrum(t)) return SNES_NAMES.map((n, i) => ({ label: n, note: 60, lock: paulaK(i) }));
   if (isDrum(t)) return Array.from({ length: 16 }, (_, i) => ({ label: "Ton " + (i + 1), note: drumNote(t), lock: Math.round(i * 127 / 15) }));
   const rows = noteRows(t).slice().reverse();
   return rows.slice(0, 16).map(n => ({ label: noteName(n), note: n, lock: 255 }));
@@ -1905,7 +1934,7 @@ function drawScopeSV(out, t, et) {
   g.fillStyle = "#08080c"; g.fillRect(0, 0, w, h);
   g.strokeStyle = "#1c1c28"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
   const hz = 440 * Math.pow(2, (SV.note + sound(t, SO.octave) * 12 - 69) / 12);
-  const noisy = ch === 2 || ch === 7 || ch === 11 || (ch === 9 && sound(t, SO.wave) % 3 > 0) || (ch === 10 && [1, 2].includes(sound(t, SO.wave) % 6));
+  const noisy = ch === 2 || ch === 7 || ch === 11 || (ch >= 12 && isDrum(t)) || (ch === 9 && sound(t, SO.wave) % 3 > 0) || (ch === 10 && [1, 2].includes(sound(t, SO.wave) % 6));
   const win = noisy ? 1400 : clamp(Math.round(3 * sr / hz), 120, 4000);
   let st = Math.round(clamp(Math.max(0.04, et.att + 0.01), 0, 0.5) * sr);
   if (!noisy) { for (let i = st; i < st + win && i < out.length - 1; i++) if (out[i] <= 0 && out[i + 1] > 0) { st = i; break; } }
@@ -2058,6 +2087,7 @@ const REAL_INFO = {
   3: "Vågkanalen har bara fyra volymer (100, 50, 25 och 0 %). Chippets perioder och kondensatorn som tar bort likströmmen ger Game Boy-klangen.",
   4: "SID:s egna envelope: 16 fasta tider, linjär attack och en decay som saktar ner mot slutet, 16 sustain-steg. Med 6581 valt kommer också det typiska dunket när tonen börjar och slutar.",
   7: "Bara chippets 16 DPCM-hastigheter, så tonhöjden hoppar i steg. Ingen volym, som på riktigt.",
+  12: "Varje operator får sin egen envelope, linjär i dB som i OPL3. Korta modulatorer ger smällen i basar, elpianon och trummor. Ställ decay och sustain per operator nedan.",
   8: "Varje operator får sin egen envelope, linjär i dB som i YM2612, och chippets 9-bitars DAC. Ställ decay och sustain per operator nedan: korta modulatorer ger smällen i FM-basar och elpianon.",
 };
 function svRealSection(t, ch, box) {
@@ -2068,13 +2098,45 @@ function svRealSection(t, ch, box) {
     el("input", { type: "checkbox", checked: on, onchange: e => { tx(t, TX.real, e.target.checked ? 1 : 0); renderSoundView(); svChanged(); } }),
     "Låt som riktiga chippet"));
   box.append(el("div", { class: "sv-info" }, REAL_INFO[ch]));
-  if (ch === 8 && on) {
+  if ((ch === 8 || ch === 12) && on) {
+    const nOp = ch === 12 ? OPL_OPS[sound(t, SO.wave) & 7] : 4;
     const fmt = v => v ? String(v) : "som ENV";
     for (const [name, base] of [["Decay", TX.opDecay], ["Sustain", TX.opSus]]) {
       const kn = el("div", { class: "knobs small" }); box.append(kn);
-      for (let q = 0; q < 4; q++) svKnob(kn, `Op ${q + 1} ${name.toLowerCase()}`, () => tx(t, base + q), v => tx(t, base + q, v), { def: 0, fmt });
+      for (let q = 0; q < nOp; q++) svKnob(kn, `Op ${q + 1} ${name.toLowerCase()}`, () => tx(t, base + q), v => tx(t, base + q, v), { def: 0, fmt });
     }
   }
+}
+// De åtta egna vågorna (32 steg × 16 nivåer) delas av Game Boy, PC Engine och hela projektet
+function waveEditor(t, box) {
+  const wv = Math.floor(knob(t, 0) / 127 * 7.99);
+  svButtons(box, "sv-btns16", Array.from({ length: 8 }, (_, i) => "Våg " + (i + 1)), i => i === wv, i => knob(t, 0, i * 16 + 8));
+  const cv = el("canvas", { id: "svGb" }); box.append(cv);
+  const shapes = [["Sinus", i => 7.5 + 7.5 * Math.sin(i / 32 * 2 * Math.PI)], ["Triangel", i => i < 16 ? i : 31 - i], ["Såg", i => i / 2], ["Fyrkant", i => i < 16 ? 15 : 0],
+    ["Puls 25 %", i => i < 8 ? 15 : 0], ["Slump", () => Math.random() * 16], ["Mjuka", null], ["Invertera", null], ["Halva", null]];
+  const row = el("div", { class: "sv-row" }); box.append(row);
+  shapes.forEach(([n, fn]) => row.append(el("button", { onclick: () => {
+    const o = L.proj + L.gb + wv * 32, m = mem(), old = Array.from(m.slice(o, o + 32));
+    for (let i = 0; i < 32; i++) {
+      let v = fn ? fn(i) : n === "Mjuka" ? (old[(i + 31) % 32] + 2 * old[i] + old[(i + 1) % 32]) / 4 : n === "Invertera" ? 15 - old[i] : 7.5 + (old[i] - 7.5) / 2;
+      m[o + i] = clamp(Math.round(v), 0, 15);
+    }
+    sync(o, 32); drawGb(); svChanged();
+  } }, n)));
+  cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); SV.gbDraw = { last: -1 }; gbPaint(e); startAudio(); });
+  cv.addEventListener("pointermove", e => { if (SV.gbDraw) gbPaint(e); });
+  cv.addEventListener("pointerup", () => { SV.gbDraw = null; svChanged(); });
+  requestAnimationFrame(drawGb);
+}
+function thumb(ptr, n, on, title, click) {
+  const c = el("canvas", { class: on ? "on" : "", title, onclick: click });
+  requestAnimationFrame(() => {
+    const { g, w, h, d } = canvasCtx(c), a = new Float32Array(G.memory.buffer, ptr, n);
+    g.fillStyle = "#08080c"; g.fillRect(0, 0, w, h); g.strokeStyle = tcHex(U.sel); g.lineWidth = 1.5 * d; g.beginPath();
+    for (let x = 0; x < w; x++) { const y = h / 2 - a[Math.min(n - 1, Math.floor(x / w * n))] * h * 0.4; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+  });
+  return c;
 }
 function svChipSection(t, ch, box) {
   box.textContent = ""; box.style.setProperty("--c", tc(t));
@@ -2099,24 +2161,7 @@ function svChipSection(t, ch, box) {
     svToggle(box, "16 volymsteg som på riktiga chippet", SO.stepped);
   } else if (ch === 3) { // Game Boy
     info("Game Boy-kanalen spelar en egen vågform: 32 steg × 16 nivåer. Välj våg 1–8 och rita med musen eller fingret. Vågorna delas av hela projektet.");
-    const wv = Math.floor(knob(t, 0) / 127 * 7.99);
-    svButtons(box, "sv-btns16", Array.from({ length: 8 }, (_, i) => "Våg " + (i + 1)), i => i === wv, i => knob(t, 0, i * 16 + 8));
-    const cv = el("canvas", { id: "svGb" }); box.append(cv);
-    const shapes = [["Sinus", i => 7.5 + 7.5 * Math.sin(i / 32 * 2 * Math.PI)], ["Triangel", i => i < 16 ? i : 31 - i], ["Såg", i => i / 2], ["Fyrkant", i => i < 16 ? 15 : 0],
-      ["Puls 25 %", i => i < 8 ? 15 : 0], ["Slump", () => Math.random() * 16], ["Mjuka", null], ["Invertera", null], ["Halva", null]];
-    const row = el("div", { class: "sv-row" }); box.append(row);
-    shapes.forEach(([n, fn]) => row.append(el("button", { onclick: () => {
-      const o = L.proj + L.gb + wv * 32, m = mem(), old = Array.from(m.slice(o, o + 32));
-      for (let i = 0; i < 32; i++) {
-        let v = fn ? fn(i) : n === "Mjuka" ? (old[(i + 31) % 32] + 2 * old[i] + old[(i + 1) % 32]) / 4 : n === "Invertera" ? 15 - old[i] : 7.5 + (old[i] - 7.5) / 2;
-        m[o + i] = clamp(Math.round(v), 0, 15);
-      }
-      sync(o, 32); drawGb(); svChanged();
-    } }, n)));
-    cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); SV.gbDraw = { last: -1 }; gbPaint(e); startAudio(); });
-    cv.addEventListener("pointermove", e => { if (SV.gbDraw) gbPaint(e); });
-    cv.addEventListener("pointerup", () => { SV.gbDraw = null; svChanged(); });
-    requestAnimationFrame(drawGb);
+    waveEditor(t, box);
     box.append(kn); sk(kn, "LFO-fart", SO.lfo); sk(kn, "Glid", SO.glide);
     svToggle(box, "16 volymsteg som på riktiga chippet", SO.stepped);
   } else if (ch === 4) { // SID
@@ -2199,6 +2244,54 @@ function svChipSection(t, ch, box) {
     box.append(kn); sk(kn, "Oktav", SO.octave, { min: -3, max: 3, def: 0 }); sk(kn, "Glid", SO.glide);
     svToggle(box, "A500-filtret (det fasta, lite mörkare)", SO.stepped);
     svToggle(box, "LED-filtret (12 dB vid 3,3 kHz, som när lampan lyser)", SO.res + 1);
+  } else if (ch === 12) { // OPL3
+    const con = sound(t, SO.wave) & 7, n = OPL_OPS[con];
+    info("AdLib och Sound Blaster (OPL2/OPL3): FM där varje operator kan ha en av åtta vågformer. Det ger ett råare ljud än Mega Drive. Färg = hur mycket modulering, Smäll = extra modulering vid anslaget.");
+    svButtons(box, "sv-btns16", WAVE_NAMES[12], i => i === con, i => { sound(t, SO.wave, i); U.view[t] = null; });
+    box.append(el("div", { class: "sv-info", style: "color:var(--text)" }, OPL_INFO[con]));
+    const ops = el("div", { class: "knobs small", style: `grid-template-columns:repeat(${n},1fr)` }); box.append(ops);
+    for (let k = 0; k < n; k++) {
+      const car = OPL_CAR[con].includes(k), col = el("div", { style: "display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0" }), wf = () => sound(t, SO.res + k) >> 4 & 7;
+      col.append(el("div", { style: `font-size:11px;font-weight:700;color:${car ? "var(--c)" : "var(--dim)"}` }, `OP ${k + 1} · ${car ? "hörs" : "mod"}`));
+      const th = el("div", { class: "sv-thumbs", style: "grid-template-columns:1fr;width:100%" }); col.append(th);
+      th.append(thumb(G.cs_opl_wave(wf()), 1024, false, "Byt vågform", () => { sound(t, SO.res + k, (sound(t, SO.res + k) & 15) | ((wf() + 1) & 7) << 4); renderSoundView(); svChanged(); }));
+      col.append(el("select", { style: "max-width:100%", onchange: e => { sound(t, SO.res + k, (sound(t, SO.res + k) & 15) | +e.target.value << 4); renderSoundView(); svChanged(); } }, OPL_WF.map((v, i) => el("option", { value: i, selected: i === wf() }, v))));
+      col.append(svKnob(el("div"), "Multipl.", () => sound(t, SO.res + k) & 15, v => sound(t, SO.res + k, (sound(t, SO.res + k) & 0x70) | v), { min: 0, max: 15, fmt: v => OPL_MUL[v] }));
+      if (con < 6) {
+        if (k < n - 1) col.append(svKnob(el("div"), car ? "Nivå" : "Mängd", () => sound(t, SO.res + 4 + k) || 100, v => sound(t, SO.res + 4 + k, Math.max(1, v)), { def: 100 }));
+        else col.append(el("div", { class: "sv-info", style: "margin:14px 0 0;text-align:center" }, "nivå = Volym"));
+      }
+      ops.append(col);
+    }
+    box.append(kn); if (con < 6) { sk(kn, "Återkoppling", SO.ring); svKnob(kn, "Detune op", () => sound(t, SO.res + 7), v => sound(t, SO.res + 7, v)); } sk(kn, "LFO-fart", SO.lfo);
+    svToggle(box, "Chippets volymsteg (64 steg)", SO.stepped);
+  } else if (ch === 13) { // SNES
+    const cur = paulaIdx(knob(t, 0));
+    info("SNES (SPC700): samplingar som packas upp ur chippets BRR-format och mjukas upp med dess interpolation. Det ger den runda, lite dova klangen. 16 egna instrument plus dina 8 egna fack, samma som Amigans.");
+    svButtons(box, "sv-btns16", Array.from({ length: 24 }, (_, i) => snesName(i)), i => i === cur, i => { knob(t, 0, paulaK(i)); U.view[t] = null; });
+    if (cur >= 16) {
+      const u = cur - 16, fi = el("input", { type: "file", accept: "audio/*,.wav", style: "display:none", onchange: e => { const f = e.target.files[0]; if (f) usLoadFile(u, f); } });
+      box.append(el("div", { class: "sv-row" }, fi, el("button", { onclick: () => fi.click() }, US[u] ? "Byt sampling…" : "Ladda in WAV…"), US[u] ? el("button", { onclick: () => usClear(u) }, "Töm facket") : null));
+      svToggle(box, "Loopa samplingen", SO.res);
+    }
+    box.append(el("h3", { style: "margin-top:10px" }, "CHIPPETS EKO"));
+    info("SNES har ett eget eko. Eko-vredet styr hur mycket, och filtret gör varje studs mörkare eller ljusare. Ekot tillhör ljudet och klingar ut efter tonen.");
+    svButtons(box, "sv-row", SNES_FIR, i => (sound(t, SO.res + 3) & 3) === i, i => sound(t, SO.res + 3, i));
+    box.append(kn);
+    svKnob(kn, "Ekotid", () => sound(t, SO.res + 1) || 10, v => sound(t, SO.res + 1, v), { min: 1, max: 15, def: 10, fmt: v => v * 16 + " ms" });
+    svKnob(kn, "Återkoppling", () => sound(t, SO.res + 2) || 64, v => sound(t, SO.res + 2, Math.max(1, v)), { def: 64 });
+    sk(kn, "PMOD (skrik)", SO.ring); sk(kn, "Oktav", SO.octave, { min: -3, max: 3, def: 0 });
+  } else if (ch === 14) { // PC Engine
+    const bank = sound(t, SO.wave) & 3, wv = Math.floor(knob(t, 0) / 127 * 7.99);
+    info("PC Engine (HuC6280): en kort vågform på 32 steg. Chippets kanal 2 kan böja kanal 1 i ljudfart, och då blir det FM med vågformer. FM-vredet styr hur mycket.");
+    svButtons(box, "sv-row", WAVE_NAMES[14], i => i === bank, i => { sound(t, SO.wave, i); U.view[t] = null; });
+    if (bank === 0) { info("Rita egna vågor. De är samma åtta som Game Boy använder."); waveEditor(t, box); }
+    else if (bank < 3) { const th = el("div", { class: "sv-thumbs" }); box.append(th); for (let i = 0; i < 8; i++) th.append(thumb(G.cs_pce_wave((bank - 1) * 8 + i), 32, i === wv, "Våg " + (i + 1), () => { knob(t, 0, i * 16 + 8); renderSoundView(); svChanged(); })); }
+    else info("Bruskanalen: Vågform-vredet styr hur ljust bruset är.");
+    box.append(kn);
+    if (bank < 3) { svKnob(kn, "FM-takt", () => sound(t, SO.ring) >> 4, v => sound(t, SO.ring, v << 4), { min: 0, max: 7, def: 1, fmt: v => "× " + PCE_RATIO[v] }); svKnob(kn, "Kanal 2", () => sound(t, SO.res), v => sound(t, SO.res, v), { def: 0, fmt: v => v ? String(v) : "av" }); }
+    sk(kn, "LFO-fart", SO.lfo); sk(kn, "Glid", SO.glide);
+    svToggle(box, "32 volymsteg som på riktiga chippet", SO.stepped);
   } else { // sampling
     info("Inbyggda NES-samplingar (1-bit DPCM). Start hoppar in i samplingen, Pitch gör den lägre vid varje slag. Oktav byter tonhöjd.");
     const cur = Math.floor(knob(t, 0) / 127 * 15.99);
@@ -2274,7 +2367,7 @@ function renderSoundView() {
   svKnobs = [];
   const mac = $("svMacros"); mac.textContent = "";
   KNOB_NAMES[ch].forEach((n, i) => kk(mac, n, i, {
-    fmt: i === 0 && ch === 7 ? v => SAMPLES[Math.floor(v / 127 * 15.99)].slice(0, 9) : i === 0 && ch === 11 ? v => paulaName(paulaIdx(v)).slice(0, 9) : i === 0 && ch === 3 ? v => "våg " + (Math.floor(v / 127 * 7.99) + 1) : null }));
+    fmt: i === 0 ? toneFmt(ch) : null }));
   $("svChipTitle").textContent = CHIPS[ch].toUpperCase();
   svChipSection(t, ch, $("svChip"));
   svRealSection(t, ch, $("svChip"));

@@ -111,9 +111,11 @@ void Station::begin(Project *p, float sampleRate) {
 }
 void Station::resetVoices() {
   for (auto &v : voice) v = Voice();
+  memset(snesEchoBuf, 0, sizeof snesEchoBuf);
   for (int t = 0; t < TRACKS; t++) { gateLeft[t] = 0; ratchetLeft[t] = 0; fenv[t] = 0; accGain[t] = 1; memset(tfs[t], 0, sizeof tfs[t]); menv[t] = 0; menvStage[t] = 0; }
   duckT = 10;
-  auVoice = Voice(); auGateLeft = 0; auRatchetLeft = 0; memset(auTf, 0, sizeof auTf);
+  auVoice = Voice(); for (int t = 0; t < TRACKS; t++) voice[t].eBuf = snesEchoBuf[t]; auVoice.eBuf = snesEchoBuf[TRACKS];
+  auGateLeft = 0; auRatchetLeft = 0; memset(auTf, 0, sizeof auTf);
 }
 
 int Station::ticksPerStep(int t) const {
@@ -638,8 +640,8 @@ void Station::renderBlock(float *o, int n) {
   for (int i = 0; i < n; i++) {
     if (ctrlLeft <= 0) {
       ctrlLeft = CTRL;
-      for (int t = 0; t < TRACKS; t++) if (voice[t].active) voice[t].control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo);
-      if (auVoice.active) { const int t = auTrack & 7; auVoice.control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo); }
+      for (int t = 0; t < TRACKS; t++) if (voice[t].live()) voice[t].control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo);
+      if (auVoice.live()) { const int t = auTrack & 7; auVoice.control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo); }
       perfT += CTRL / sr;
     }
     ctrlLeft--;
@@ -652,7 +654,7 @@ void Station::renderBlock(float *o, int n) {
     float l = 0, r = 0, ds = 0, rs = 0;
     for (int t = 0; t < TRACKS; t++) {
       Voice &v = voice[t];
-      float x = v.active ? v.render(p.track[t].sound, p.tx[t], p) : 0;
+      float x = v.live() ? v.render(p.track[t].sound, p.tx[t], p) : 0;
       x = trackChain(t, x, tfs[t]);
       x *= vol[t];
       if (t < 2) x *= breakSm;
@@ -671,7 +673,7 @@ void Station::renderBlock(float *o, int n) {
     }
     haasW = (haasW + 1) & 2047;
     float cl = 0, cr = 0;
-    if (auVoice.active) {
+    if (auVoice.live()) {
       const int t = auTrack & 7;
       float x = auVoice.render(p.track[t].sound, p.tx[t], p);
       x = trackChain(t, x, auTf) * vol[t];

@@ -9,3 +9,8 @@ Ljudmotorn för Chipstation, samma kod som ska köras i Teensy 4.1 och i webblä
 - `template.html` – webbsidan, `%%WASM%%` byts mot motorn
 - `data/` – förinställda ljud, mallar och samplingar
 - `build.sh` – bygger `../index.html`
+
+## Nya chip (v5)
+OPL3, SNES och PC Engine ligger sist i `Chip`, så äldre projekt låter som förut.
+`gen_snes.py` syntar SNES-instrumenten och kodar dem som BRR (kräver numpy, körs bara när ljuden görs om).
+`gen_presets.py` lägger de nya chippens färdiga ljud efter de 163 första.

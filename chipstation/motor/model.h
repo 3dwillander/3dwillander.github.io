@@ -9,7 +9,7 @@ namespace cs {
 constexpr int TRACKS = 8, STEPS = 64, CLIPS = 16, SONG_MAX = 64, GBWAVES = 8, SUBS = 12;
 constexpr uint8_t NO_LOCK = 255;
 
-enum Chip : uint8_t { PULSE, TRI, NOISE, WAVE, SID, WT, FM, SAMPLE, MDFM, MDPSG, YM, PAULA, NUM_CHIPS };
+enum Chip : uint8_t { PULSE, TRI, NOISE, WAVE, SID, WT, FM, SAMPLE, MDFM, MDPSG, YM, PAULA, OPL, SNES, PCE, NUM_CHIPS };
 enum Knob { K_TONE, K_LENGTH, K_MOTION, K_PUNCH };
 enum Filter : uint8_t { F_OFF, F_LP, F_BP, F_HP, F_MS20LP, F_MS20HP };
 
@@ -24,6 +24,7 @@ struct Sound {
   int8_t octave, detune;
   uint8_t crush, level, stepped, drive;
   uint8_t res[8];               // MD FM: MUL op1-4, nivå op1-3, detune · Amiga: loop, LED-filter
+                                // OPL: MUL + våg*16 op1-4, nivå op1-3, detune · SNES: loop, ekotid, återkoppling, ekofilter · PC Engine: kanal 2, FM-takt
 };
 static_assert(sizeof(Sound) == 32, "Sound");
 
@@ -68,7 +69,7 @@ struct TrackExt {
   uint8_t sidModel;             // 0 = som förut, 1 = 6581, 2 = 8580
   uint8_t mdAms, mdPms, mdSsg;  // YM2612: LFO till volym/tonhöjd, SSG-EG
   uint8_t sidMod;               // 0 ring, 1 sync, 2 ring + sync
-  uint8_t real;                 // 1 = som originalchippet (NES, Game Boy, SID, Mega Drive FM)
+  uint8_t real;                 // 1 = som originalchippet (NES, Game Boy, SID, Mega Drive FM, OPL)
   uint8_t opDecay[4];           // Mega Drive i äkta läge: varje operators decay, 0 = som huvud-envelopen
   uint8_t opSus[4];             // och sustain, 0 = som huvud-envelopen
 };

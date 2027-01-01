@@ -75,7 +75,10 @@ EXPORT(cs_off) int cs_off(int i) {
   if (i == 15) return 83536 + 256;      // nytt: GlobalExt
   return i >= 0 && i < 14 ? OFFS[i] : -1;
 }
-EXPORT(cs_version) int cs_version() { return 4; }
+// vågformer till bilderna i Ljud-vyn
+EXPORT(cs_opl_wave) const float *cs_opl_wave(int i) { gT.init(); return gT.opl[i & 7]; }
+EXPORT(cs_pce_wave) const float *cs_pce_wave(int i) { gT.init(); return gT.pce[i & 15]; }
+EXPORT(cs_version) int cs_version() { return 5; }
 // LYSSNA i Ljud-vyn
 EXPORT(cs_au_mode) void cs_au_mode(int mode, int track) { gSt.setAudition(mode, track); }
 EXPORT(cs_au_set) void cs_au_set(int what, int v) {
