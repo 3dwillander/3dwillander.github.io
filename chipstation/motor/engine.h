@@ -154,6 +154,18 @@ struct FdnReverb {
   void run(float in, int preSamples, float &l, float &r);
 };
 
+// PlayStations hall (SPU): halva takten, 16-bitars arbetsminne, reflexer som korsar mellan kanalerna, fyra kammar och två allpass
+struct SpuReverb {
+  static constexpr int LEN = 22256;
+  int16_t m[LEN]; int w = 0, phase = 0;
+  float pre[FdnReverb::PRE / 2]; int preW = 0;
+  float in2 = 0, oL = 0, oR = 0, pL = 0, pR = 0;
+  float wall = -0.5f, iir = 0.75f, comb = 1;
+  void init() { memset(this, 0, sizeof *this); set(0.5f, 0.3f); }
+  void set(float size, float damp);
+  void run(float in, int preSamples, float &l, float &r);
+};
+
 class Station {
 public:
   Project *proj = nullptr;
@@ -190,7 +202,7 @@ public:
 private:
   Voice voice[TRACKS];
   DelayLine dl, dr;
-  ClassicReverb crev; FdnReverb frev;
+  ClassicReverb crev; FdnReverb frev; SpuReverb srev;
   float grabL[CS_GRAB_MAX], grabR[CS_GRAB_MAX];
   int grabW = 0, grabStart = 0, grabLen = 0, grabFill = 0; float grabPos = 0;
   float tapeLag = 0, revPos = 0;

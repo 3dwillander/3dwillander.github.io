@@ -45,6 +45,36 @@ void ClassicReverb::run(float in, float size, float damp, float &l, float &r) {
   l = o[0]; r = o[1];
 }
 
+void SpuReverb::set(float size, float damp) {
+  // storleken styr hur hårt väggarna kastar tillbaka, dämpningen hur mörkt det blir för varje varv
+  wall = -(0.22f + 0.6f * size);
+  iir = 0.95f - 0.7f * damp;
+  comb = 0.75f + 0.35f * size;
+}
+void SpuReverb::run(float in, int preSamples, float &l, float &r) {
+  in2 += in;
+  if (phase ^= 1) { l = oL; r = oR; return; }
+  pre[preW] = in2 * 0.5f; in2 = 0;
+  constexpr int PN = FdnReverb::PRE / 2;
+  int pi = preW - preSamples / 2; if (pi < 0) pi += PN;
+  if (++preW >= PN) preW = 0;
+  const float x = pre[pi];
+  // adresserna är chippets egen inställning för "Hall", i sampel
+  auto at = [&](int a) { int i = w + a; if (i >= LEN) i -= LEN; if (i < 0) i += LEN; return i; };
+  auto rd = [&](int a) { return m[at(a)] * (1.0f / 16384.0f); };
+  auto wr = [&](int a, float v) { v = v * 16384.0f; m[at(a)] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); };
+  auto refl = [&](int d, int s) { const float old = rd(d - 1); wr(d, (x * 0.5f + rd(s) * wall - old) * iir + old); };
+  refl(0x15BA * 4, 0x11C0 * 4); refl(0x11BB * 4, 0x0DC3 * 4);          // samma sida
+  refl(0x0DC0 * 4, 0x05C1 * 4); refl(0x09C1 * 4, 0x09C2 * 4);          // korsade
+  float a = comb * (0.625f * rd(0x14C2 * 4) + 0.59375f * rd(0x11BC * 4) - 0.5625f * rd(0x0BC4 * 4) - 0.53125f * rd(0x0A00 * 4));
+  float b = comb * (0.625f * rd(0x10BD * 4) + 0.59375f * rd(0x0DC1 * 4) - 0.5625f * rd(0x07C1 * 4) - 0.53125f * rd(0x06CD * 4));
+  auto ap = [&](float v, int p, int d, float g) { const float q = rd(p - d); v -= g * q; wr(p, v); return v * g + q; };
+  a = ap(a, 0x05C0 * 4, 0x01A5 * 4, 0.75f); b = ap(b, 0x041A * 4, 0x01A5 * 4, 0.75f);
+  a = ap(a, 0x0274 * 4, 0x0139 * 4, 0.71875f); b = ap(b, 0x013A * 4, 0x0139 * 4, 0.71875f);
+  if (++w >= LEN) w = 0;
+  oL = (pL + a) * 0.5f; oR = (pR + b) * 0.5f;      // mjukt mellan de halva stegen
+  l = oL; r = oR; oL = a; oR = b; pL = a; pR = b;
+}
 void FdnReverb::init(float sampleRate) {
   sr = sampleRate;
   memset(line, 0, sizeof line); memset(lp, 0, sizeof lp); memset(ap, 0, sizeof ap); memset(pre, 0, sizeof pre);
@@ -103,7 +133,7 @@ void Station::begin(Project *p, float sampleRate) {
   proj = p; sr = sampleRate;
   gT.init();
   resetVoices();
-  dl.clear(); dr.clear(); crev.init(); frev.init(sr);
+  dl.clear(); dr.clear(); crev.init(); frev.init(sr); srev.init();
   memset(grabL, 0, sizeof grabL); memset(grabR, 0, sizeof grabR); memset(haas, 0, sizeof haas);
   memset(limBuf, 0, sizeof limBuf);
   st = Status{}; st.queued = 255; st.tempo = p->tempo;
@@ -513,6 +543,7 @@ void Station::renderBlock(float *o, int n) {
   if (joyTrack < 0 && sEcho > 0) dFb = fmaxf(dFb, sEcho * 0.45f + 0.45f);
   const float rSize = k01((int)sc(p.reverbSize, SG_RSIZE)), rDamp = 0.1f + k01(p.reverbDamp) * 0.8f;
   if (p.gx.reverbType == 0) frev.set(rSize, rDamp * 0.85f);
+  else if (p.gx.reverbType == 2) srev.set(rSize, rDamp);
   const int preS = (int)((0.012f + k01(p.gx.reverbPre) * 0.14f) * sr);
   const float wash = perf == P_WASH ? fminf(perfT / beat, 1.0f) * 0.7f : 0;
 
@@ -634,7 +665,7 @@ void Station::renderBlock(float *o, int n) {
   float mdLfo = 0;
   if (p.gx.mdLfo) { mdLfoPh += MDLFO_HZ[p.gx.mdLfo % 9] * n / sr; mdLfoPh -= floorf(mdLfoPh); mdLfo = mdLfoPh < 0.5f ? 4 * mdLfoPh - 1 : 3 - 4 * mdLfoPh; }
   const float mWidth = 1 + k01(p.gx.width);
-  const bool fdn = p.gx.reverbType == 0;
+  const bool fdn = p.gx.reverbType == 0, spu = p.gx.reverbType == 2;
   const int dMode = p.gx.delayMode;
 
   for (int i = 0; i < n; i++) {
@@ -700,6 +731,7 @@ void Station::renderBlock(float *o, int n) {
     // hall
     float rl, rr;
     if (fdn) { frev.run(rs * 0.9f, preS, rl, rr); }
+    else if (spu) srev.run(rs, preS, rl, rr);
     else crev.run(rs * 0.12f, rSize, rDamp, rl, rr);
     l += rl; r += rr;
     // DJ-filter

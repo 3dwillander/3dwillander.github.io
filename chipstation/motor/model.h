@@ -78,7 +78,7 @@ struct GlobalExt {
   uint8_t duckSrc;              // spåret som pumpar (0 = spår 1)
   uint8_t duckRelease;          // 0 = standard
   uint8_t limiterOff;
-  uint8_t reverbType;           // 0 = ny (FDN), 1 = klassisk
+  uint8_t reverbType;           // 0 = ny (FDN), 1 = klassisk, 2 = PlayStation
   uint8_t delayMode;            // 0 ping-pong, 1 stereo, 2 mono
   uint8_t mdLfo;                // YM2612-LFO 0 av, 1-8
   uint8_t width;                // 0 = normal

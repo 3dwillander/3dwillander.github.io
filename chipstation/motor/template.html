@@ -1521,7 +1521,7 @@ function renderMaster() {
   box.append(el("div", { style: "display:flex;flex-direction:column;gap:4px" }, el("span", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Pumpar av"),
     el("select", { onchange: e => { gx(GX.duckSrc, +e.target.value); renderMaster(); } }, Array.from({ length: TRACKS }, (_, i) => el("option", { value: i, selected: gx(GX.duckSrc) === i }, `${i + 1} ${trackName(i)}`)))));
   K("Pump-tid", GX.duckRel, { def: 0, fmt: v => Math.round((0.03 + (v ? v / 127 : 0.25) * 0.6) * 1000) + " ms" });
-  pick("Hall", ["Ny (FDN)", "Klassisk"], GX.revType);
+  pick("Hall", ["Ny (FDN)", "Klassisk", "PlayStation"], GX.revType);
   K("Förfördr.", GX.revPre, { def: 0, fmt: v => Math.round(12 + v / 127 * 140) + " ms" });
   pick("Eko", ["Ping-pong", "Stereo", "Mono"], GX.delayMode);
   K("Bredd", GX.width, { def: 0, fmt: v => v ? "+" + Math.round(v / 1.27) + " %" : "normal" });
