@@ -702,11 +702,49 @@ function defaultOct(t) {
   return 4;
 }
 // Raderna i notvyn: två oktaver av skalan, högst upp först
+// Notfönstret: två oktaver med mönstrets toner i mitten. U.oct[t] = { c: mönster, lo, hi, man: flyttat för hand }.
+// Det räknas bara om när det behövs, så att rutnätet ligger still medan man ritar.
+function clipSpan(t, c) {
+  let a = 999, b = -1;
+  for (let s = 0, n = clipLen(t, c); s < n; s++) { const x = mem()[sOff(t, c, s)]; if (x) { a = Math.min(a, x); b = Math.max(b, x); } }
+  return b < 0 ? null : [a, b];
+}
+function noteWin(t) {
+  let w = U.oct[t];
+  const sp = clipSpan(t, U.pat);
+  if (w && w.c === U.pat && (w.man || !sp || (sp[0] >= w.lo && sp[1] <= w.hi))) return w;
+  let lo = (defaultOct(t) + 1) * 12 + proj(PO.root), hi = lo + 24;
+  if (sp) { const pad = Math.max(0, 24 - (sp[1] - sp[0])); lo = sp[0] - Math.floor(pad / 2); hi = sp[1] + Math.ceil(pad / 2); if (!pad) { lo--; hi++; } }
+  if (lo < 0) { hi -= lo; lo = 0; } if (hi > 127) { lo = Math.max(0, lo - hi + 127); hi = 127; }
+  return U.oct[t] = { c: U.pat, lo, hi, man: false };
+}
+function moveWin(t, d) {
+  const w = noteWin(t); if (d && (w.lo + d < 0 || w.hi + d > 127)) return;
+  U.oct[t] = d ? { ...w, lo: w.lo + d, hi: w.hi + d, man: true } : null; renderAll();
+}
+// Grundtonen närmast fönstrets nederkant: där börjar pads och tangenter
+const playOct = t => clamp(Math.round((noteWin(t).lo - proj(PO.root)) / 12) - 1, 0, 7);
 function noteRows(t) {
-  const oct = U.oct[t] ?? defaultOct(t), root = proj(PO.root);
-  const lo = (oct + 1) * 12 + root, rows = [];
-  for (let n = lo; n <= lo + 24; n++) if (inScale(n)) rows.push(n);
-  return rows.reverse();
+  const w = noteWin(t), rows = [], used = new Set();
+  for (let s = 0, n = clipLen(t, U.pat); s < n; s++) used.add(mem()[sOff(t, U.pat, s)]);
+  for (let n = w.hi; n >= w.lo; n--) if (inScale(n) || used.has(n)) rows.push(n);      // toner utanför skalan får en egen rad
+  return rows;
+}
+function padNotes(t) { const lo = (playOct(t) + 1) * 12 + proj(PO.root), a = []; for (let n = lo; n <= lo + 24; n++) if (inScale(n)) a.push(n); return a; }
+// Transponera hela spåret i mönstret: ett skalsteg eller en oktav
+function transpose(d, octave) {
+  const t = U.sel, c = U.pat, n = clipLen(t, c), sp = clipSpan(t, c);
+  if (isDrum(t)) return toast("Transponera gäller melodispår");
+  if (!sp) return toast("Inga toner att transponera");
+  const up = x => { if (octave) return x + 12 * d; do x += d; while (!inScale(x) && x > 0 && x < 127); return x; };
+  if (up(sp[0]) < 12 || up(sp[1]) > 119) return toast("Längre går det inte");
+  let first = null;
+  for (let s = 0; s < n; s++) { const x = stepGet(t, c, s); if (!x.note) continue; x.note = up(x.note); stepPut(t, c, s, x, true); first = first || x; }
+  syncClip(t, c);
+  const w = U.oct[t], q = clipSpan(t, c);
+  if (octave || (w && (q[0] < w.lo + 1 || q[1] > w.hi - 1))) U.oct[t] = null;      // håll tonerna i mitten
+  renderAll(); if (!U.playing) audition(t, first);
+  toast(`Transponerat ${d > 0 ? "upp" : "ner"} ${octave ? "en oktav" : "ett skalsteg"}: börjar på ${noteName(first.note)}`);
 }
 
 // ==================== Spår ====================
@@ -725,7 +763,7 @@ function renderTracks() {
   }
 }
 function selectTrack(t) {
-  U.sel = t; U.selStep = -1;
+  U.sel = t; U.selStep = -1; U.oct[t] = null;
   if (AU.mode) { AU.held.clear(); post({ t: "au", m: AU.mode, tr: t }); }
   const p = presetList.find(q => q.name === curPresetName(t));
   if (p) U.cat = p.cat;
@@ -835,6 +873,7 @@ function renderGrid() {
   const dpr = window.devicePixelRatio || 1;
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   wrap.style.height = Math.min(H + 2, 420) + "px";
+  if (!gridDrum && U.oct[t] && !U.oct[t].seen) { U.oct[t].seen = true; wrap.scrollTop = Math.max(0, (H - 420) / 2); }
   drawGrid();
 }
 function rowOf(x) {
@@ -881,7 +920,7 @@ function drawGrid() {
     const r = rowOf(x);
     if (r < 0) continue;
     const y = G_.top + r * G_.rh, px = G_.left + s * G_.cw + 1;
-    const off = !gridDrum && !gridSamples && gridRows[r] !== x.note;
+    const off = !gridDrum && !gridSamples && (gridRows[r] !== x.note || !inScale(x.note));
     if (gridDrum && !gridSamples) {
       const h = Math.max(6, (G_.rh - 6) * x.vel / 127);
       g.fillStyle = col; g.globalAlpha = 0.35 + 0.65 * x.prob / 100;
@@ -1000,9 +1039,15 @@ function renderTools() {
     el("div", { class: "seg" },
       el("button", { class: gridDrumView() ? "" : "on", onclick: () => { U.view[t] = "note"; renderAll(); } }, "Noter"),
       el("button", { class: gridDrumView() ? "on" : "", onclick: () => { U.view[t] = "drum"; renderAll(); } }, "Trummor")),
-    gridDrumView() ? null : el("div", { class: "seg" },
-      el("button", { onclick: () => { U.oct[t] = clamp((U.oct[t] ?? defaultOct(t)) - 1, 0, 7); renderAll(); } }, "Okt −"),
-      el("button", { onclick: () => { U.oct[t] = clamp((U.oct[t] ?? defaultOct(t)) + 1, 0, 7); renderAll(); } }, "Okt +"))].filter(Boolean));
+    ...(gridDrumView() ? [] : [
+      el("span", { class: "lbl" }, "Transponera"),
+      el("div", { class: "seg" },
+        el("button", { onclick: () => transpose(-1, true), title: "Alla toner ner en oktav" }, "−okt"), el("button", { id: "trDown", onclick: () => transpose(-1), title: "Alla toner ner ett steg i skalan (Skift+pil ner)" }, "−"),
+        el("button", { id: "trUp", onclick: () => transpose(1), title: "Alla toner upp ett steg i skalan (Skift+pil upp)" }, "+"), el("button", { onclick: () => transpose(1, true), title: "Alla toner upp en oktav" }, "+okt")),
+      el("span", { class: "lbl" }, "Visa"),
+      el("div", { class: "seg" },
+        el("button", { onclick: () => moveWin(t, -12), title: "Visa oktaven under. Tonerna ändras inte" }, "▼"), el("button", { onclick: () => moveWin(t, 0), title: "Centrera fönstret på tonerna" }, "◎"),
+        el("button", { onclick: () => moveWin(t, 12), title: "Visa oktaven över. Tonerna ändras inte" }, "▲"))])].filter(Boolean));
   $("gridTitle").innerHTML = "";
   $("gridTitle").append(el("span", { style: `color:${tc(t)}` }, `${t + 1} ${trackName(t).toUpperCase()}`), ` · MÖNSTER ${c + 1}`,
     el("span", { class: "spacer", style: "flex:1" }), el("span", { style: "font-weight:400" }, gridDrumView() ? "klick = slag · högerklick/håll = välj" : "klick = ton · dra = måla · högerklick/håll = välj"));
@@ -1019,7 +1064,9 @@ function eachStep(fn) { const t = U.sel, c = U.pat, n = clipLen(t, c); for (let 
 function randomize() {
   const t = U.sel, c = U.pat, n = clipLen(t, c);
   const drum = gridDrumView();
-  const rows = gridRows;
+  // slumpa i ljudets hemoktaver, eller i dem man själv har bläddrat till
+  const w0 = noteWin(t), home = (defaultOct(t) + 1) * 12 + proj(PO.root), lo = w0.man ? w0.lo : home;
+  const rows = drum ? gridRows : Array.from({ length: 25 }, (_, i) => lo + 24 - i).filter(inScale);
   for (let s = 0; s < n; s++) {
     const x = blankStep();
     const dens = drum ? (s % 4 === 0 ? 0.7 : s % 2 ? 0.25 : 0.4) : (s % 4 === 0 ? 0.75 : 0.45);
@@ -1037,10 +1084,10 @@ function randomize() {
     }
     stepPut(t, c, s, x, true);
   }
-  syncClip(t, c); U.selStep = -1; renderAll(); toast("Slumpat");
+  syncClip(t, c); U.selStep = -1; if (!w0.man) U.oct[t] = null; renderAll(); toast("Slumpat");
 }
 function mutate() {
-  const t = U.sel, c = U.pat, n = clipLen(t, c), rows = gridRows;
+  const t = U.sel, c = U.pat, n = clipLen(t, c), rows = gridDrumView() ? gridRows : gridRows.filter(inScale);
   let changed = 0;
   for (let s = 0; s < n; s++) {
     const x = stepGet(t, c, s);
@@ -1059,7 +1106,7 @@ function euclid() {
   const t = U.sel, c = U.pat, n = clipLen(t, c);
   const k = parseInt(prompt(`Hur många slag på ${n} steg?`, Math.max(3, Math.round(n * 5 / 16))), 10);
   if (!(k > 0)) return;
-  const note = gridDrumView() ? (gridSamples ? 60 : drumNote(t)) : gridRows[Math.floor(gridRows.length * 0.6)];
+  const note = gridDrumView() ? (gridSamples ? 60 : drumNote(t)) : (gridRows.slice(Math.floor(gridRows.length * 0.4)).find(x => x % 12 === proj(PO.root)) ?? gridRows[Math.floor(gridRows.length * 0.6)]);
   for (let s = 0; s < n; s++) {
     const on = ((s * k) % n) < k;
     const x = blankStep();
@@ -1081,7 +1128,7 @@ function doubleClip() {
   mem()[cOff(t, c)] = n * 2; syncClip(t, c); renderAll();
 }
 function copyClip() { const t = U.sel, c = U.pat; U.clipboard = mem().slice(cOff(t, c), cOff(t, c) + L.clipSize); toast("Kopierat spåret"); renderTools(); }
-function pasteClip() { if (!U.clipboard) return; const t = U.sel, c = U.pat; mem().set(U.clipboard, cOff(t, c)); syncClip(t, c); renderAll(); toast("Inklistrat"); }
+function pasteClip() { if (!U.clipboard) return; const t = U.sel, c = U.pat; mem().set(U.clipboard, cOff(t, c)); syncClip(t, c); U.oct[t] = null; renderAll(); toast("Inklistrat"); }
 function clearClip() { const t = U.sel, c = U.pat; for (let s = 0; s < STEPS; s++) stepPut(t, c, s, blankStep(), true); syncClip(t, c); U.selStep = -1; renderAll(); }
 
 // ==================== Stegets detaljer ====================
@@ -1324,7 +1371,7 @@ function padDefs(t) {
   if (sound(t, SO.chip) === 11 && isDrum(t)) return PAULA_NAMES.map((n, i) => ({ label: n, note: 60, lock: paulaK(i) }));
   if (sound(t, SO.chip) === 13 && isDrum(t)) return SNES_NAMES.map((n, i) => ({ label: n, note: 60, lock: paulaK(i) }));
   if (isDrum(t)) return Array.from({ length: 16 }, (_, i) => ({ label: "Ton " + (i + 1), note: drumNote(t), lock: Math.round(i * 127 / 15) }));
-  const rows = noteRows(t).slice().reverse();
+  const rows = padNotes(t);
   return rows.slice(0, 16).map(n => ({ label: noteName(n), note: n, lock: 255 }));
 }
 function renderPads() {
@@ -1715,7 +1762,7 @@ function recordNote(t, note, vel, lock = 255) {
   const x = blankStep(); x.note = note; x.vel = vel; x.len = isDrum(t) ? 2 : defaultLen(t);
   if (lock !== 255) x.lock[0] = lock;
   UN.key = "take" + UN.take; stepPut(t, c, s, x); UN.key = null;     // en hel inspelning ångras i ett steg
-  if (c === U.pat && t === U.sel) drawGrid();
+  if (c === U.pat && t === U.sel) { if (!isDrum(t) && !gridRows.includes(note)) renderGrid(); else drawGrid(); }
 }
 document.addEventListener("keydown", e => {
   if (e.key === "Alt" && !U.lockKey && U.mode === "step") { e.preventDefault(); U.lockKey = true; renderSound(); return; }
@@ -1735,10 +1782,11 @@ document.addEventListener("keydown", e => {
   }
   if (U.mode === "sound" && /^[1-8]$/.test(k)) { selectTrack(+k - 1); return; }
   if (/^[1-8]$/.test(k)) { choosePattern(+k - 1 + (e.shiftKey ? 8 : 0)); return; }
+  if (e.shiftKey && U.mode === "step" && (k === "arrowup" || k === "arrowdown")) { e.preventDefault(); transpose(k === "arrowup" ? 1 : -1); return; }
   if (k === "arrowup" || k === "arrowdown") { e.preventDefault(); selectTrack((U.sel + (k === "arrowup" ? 7 : 1)) % 8); return; }
   if (k in PIANO) {
     e.preventDefault();
-    const t = U.sel, root = proj(PO.root), oct = U.oct[t] ?? defaultOct(t);
+    const t = U.sel, root = proj(PO.root), oct = playOct(t);
     const note = (oct + 1) * 12 + root + PIANO[k] + (gridDrumView() ? 12 : 0);
     held.set(k, note);
     if (U.mode === "sound") { svKey(note, true); SV.note = note; SV.noteSet = true; svSchedule(); }
