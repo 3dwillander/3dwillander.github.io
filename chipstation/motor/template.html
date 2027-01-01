@@ -227,6 +227,9 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   #songBox { margin: 0 8px 8px; }
   #scope { display: none; }
 }
+.undo{display:flex;gap:4px}
+.undo button{font-size:18px;line-height:1;min-width:38px;padding-left:8px;padding-right:8px}
+.undo button:disabled{opacity:.35}
 .scenes{display:flex;align-items:center;gap:10px}
 .scenes .xfader{flex:1;accent-color:var(--accent);height:28px}
 .scenes b{font:700 16px var(--mono, monospace)}
@@ -241,6 +244,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   <button id="rec" title="STEG: spela in det du spelar · PERFORMANCE: spela in arrangemanget till låten">● REC</button>
   <div class="num" id="tempoBox" title="Dra upp/ner eller använd hjulet"><span>BPM</span><b id="tempo">145</b></div>
   <div class="num" id="swingBox" title="Swing"><span>SWING</span><b id="swing">50</b></div>
+  <div class="undo"><button id="undoBtn" title="Ångra (Ctrl+Z)" aria-label="Ångra" disabled>↶</button><button id="redoBtn" title="Gör om (Ctrl+Shift+Z)" aria-label="Gör om" disabled>↷</button></div>
   <select id="root" title="Grundton"></select>
   <select id="scale" title="Skala"></select>
   <canvas id="scope" width="240" height="60"></canvas>
@@ -537,7 +541,68 @@ async function initAudio() {
 // Skickar hela projektet till ljudtråden
 function syncAll() { post({ t: "proj", b: mem().slice(L.proj, L.proj + L.size) }); }
 // Skickar ett ändrat område
-function sync(abs, len) { post({ t: "w", o: abs - L.proj, b: mem().slice(abs, abs + len) }); dirty(); }
+// ==================== Ångra ====================
+// UN.ref är projektet som det såg ut efter förra ändringen. Varje sync jämförs mot den, och det som skiljer sparas
+// i en grupp per handgrepp: ett helt vreddrag, en Slump eller en hel inspelning blir ett steg.
+const UN = { ref: null, back: [], fwd: [], cur: null, gest: 0, down: false, take: 0, key: null, busy: false };
+document.addEventListener("pointerdown", () => { UN.gest++; UN.down = true; }, true);
+for (const n of ["pointerup", "pointercancel"]) document.addEventListener(n, () => { UN.down = false; }, true);
+document.addEventListener("keydown", e => { if (!e.repeat) UN.gest++; }, true);
+function undoReset() { UN.ref = mem().slice(L.proj, L.proj + L.size); UN.back = []; UN.fwd = []; UN.cur = null; undoButtons(); }
+// Det man spelar live hör inte hit: valt mönster, mutes och crossfadern
+function undoSkips(o) {
+  if (o === PO.pattern || o === XO.xfade) return true;
+  const k = o - (tOff(0) - L.proj), ts = tOff(1) - tOff(0);
+  if (k < 0 || k >= ts * TRACKS) return false;
+  const f = k % ts; return f === TO.clip || f === TO.mute;
+}
+function undoNote(o, len) {
+  if (!UN.ref || UN.busy) return;
+  const m = mem(), base = L.proj; let g = null;
+  for (let i = o; i < o + len; i++) {
+    const v = m[base + i], was = UN.ref[i]; if (v === was) continue;
+    UN.ref[i] = v; if (undoSkips(i)) continue;
+    if (!g) {
+      const now = performance.now(), key = UN.key || "g" + UN.gest, c = UN.cur;
+      if (!c || c.key !== key || (!UN.key && !UN.down && now - c.at > 700)) { UN.cur = { key, old: new Map() }; UN.back.push(UN.cur); if (UN.back.length > 200) UN.back.shift(); UN.fwd = []; }
+      g = UN.cur; g.at = now;
+    }
+    if (!g.old.has(i)) g.old.set(i, was);
+  }
+  if (g) undoButtons();
+}
+function undoButtons() { const u = $("undoBtn"), r = $("redoBtn"); if (u) u.disabled = !UN.back.length; if (r) r.disabled = !UN.fwd.length; }
+function undoWhere(list) {
+  const ts = tOff(1) - tOff(0), t0 = tOff(0) - L.proj, hd = cOff(0, 0) - tOff(0), T = new Set(), P = new Set(); let snd = false, other = false;
+  for (const o of list) { const k = o - t0; if (k < 0 || k >= ts * TRACKS) { const x = o - XO.tx; if (x >= 0 && x < TRACKS * 32) { T.add(x >> 5); snd = true; } else other = true; continue; } T.add(Math.floor(k / ts)); const f = k % ts - hd; if (f < 0) snd = true; else P.add(Math.floor(f / L.clipSize)); }
+  const t = T.size === 1 ? [...T][0] : -1, p = P.size === 1 ? [...P][0] : -1;
+  if (T.size > 1 && P.size > 1) return { t: -1, text: "hela projektet" };
+  if (t >= 0 && !other) return { t, p, text: trackName(t) + (p >= 0 ? ", mönster " + (p + 1) : snd ? ", ljudet" : "") };
+  return { t: -1, text: p >= 0 && T.size > 1 ? "mönster " + (p + 1) : T.size ? "flera spår" : "inställningar" };
+}
+function undoStep(from, to, word) {
+  startAudio();
+  const g = from.pop(); UN.cur = null; if (!g) return undoButtons();
+  const m = mem(), inv = new Map(), keys = [...g.old.keys()].sort((a, b) => a - b);
+  for (const o of keys) { inv.set(o, m[L.proj + o]); m[L.proj + o] = UN.ref[o] = g.old.get(o); }
+  to.push({ key: null, old: inv, at: 0 });
+  UN.busy = true;
+  if (keys.length > 4000) syncAll();
+  else for (let i = 0; i < keys.length;) { let j = i; while (j + 1 < keys.length && keys[j + 1] - keys[j] < 16) j++; sync(L.proj + keys[i], keys[j] - keys[i] + 1); i = j + 1; }
+  UN.busy = false; dirty();
+  const w = undoWhere(keys);
+  if (w.t >= 0) { U.sel = w.t; if (w.p < 0) U.view[w.t] = null; }
+  U.selStep = -1; renderHeader(); renderFx(); renderAll(); if (U.mode === "sound") svChanged();
+  undoButtons(); toast(word + ": " + w.text);
+}
+const undo = () => undoStep(UN.back, UN.fwd, "Ångrade"), redo = () => undoStep(UN.fwd, UN.back, "Gjorde om");
+document.addEventListener("keydown", e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target.tagName === "INPUT" && e.target.type !== "range")) return;
+  const k = e.key.toLowerCase();
+  if (k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); } else if (k === "y") { e.preventDefault(); redo(); }
+});
+
+function sync(abs, len) { undoNote(abs - L.proj, len); post({ t: "w", o: abs - L.proj, b: mem().slice(abs, abs + len) }); dirty(); }
 
 // ==================== Tillstånd ====================
 const U = {
@@ -1553,6 +1618,7 @@ function setMode(m) {
   renderAll();
 }
 function toggleRec() {
+  UN.take++;
   if (U.mode === "perf") {
     U.rec = !U.rec; post({ t: "arr", on: U.rec });
     toast(U.rec ? "Spelar in arrangemanget: det du spelar blir låten (börjar om låten)" : "Arrangemanget sparat i låten");
@@ -1601,7 +1667,8 @@ function onStatus(m) {
     if (mem()[tOff(t) + TO.mute] !== mu) { mem()[tOff(t) + TO.mute] = mu; muteChanged = true; }
   }
   if (st.arrRec || (prev && prev.arrRec && !st.arrRec)) {
-    mem().set(m.song, L.proj + L.song); mem()[L.proj + PO.songLen] = st.songLen;
+    UN.songBytes = m.song.length; mem().set(m.song, L.proj + L.song); mem()[L.proj + PO.songLen] = st.songLen;
+    if (!st.arrRec) { UN.gest++; undoNote(L.song, UN.songBytes); undoNote(PO.songLen, 1); }
     if (!prev || prev.songLen !== st.songLen || prev.bar !== st.bar) { renderSong(); dirty(); }
   }
   if (!!st.playing !== U.playing) { U.playing = !!st.playing; $("play").classList.toggle("on", U.playing); $("play").textContent = U.playing ? "■" : "▶"; renderSong(); }
@@ -1647,7 +1714,7 @@ function recordNote(t, note, vel, lock = 255) {
   const s = (st.pos[t] + Math.round(since / stepMs)) % n;
   const x = blankStep(); x.note = note; x.vel = vel; x.len = isDrum(t) ? 2 : defaultLen(t);
   if (lock !== 255) x.lock[0] = lock;
-  stepPut(t, c, s, x);
+  UN.key = "take" + UN.take; stepPut(t, c, s, x); UN.key = null;     // en hel inspelning ångras i ett steg
   if (c === U.pat && t === U.sel) drawGrid();
 }
 document.addEventListener("keydown", e => {
@@ -1723,7 +1790,7 @@ function autosave() {
 function loadBytes(b) {
   if (!okSize(b.length) || String.fromCharCode(b[0], b[1], b[2], b[3]) !== "CHS2") { toast("Inte ett chipstation-projekt (eller en äldre version)"); return false; }
   mem().fill(0, L.proj, L.proj + L.size); mem().set(b, L.proj);
-  syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
+  UN.gest++; undoNote(0, L.size); syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
   U.pat = proj(PO.pattern) < PATTERNS ? proj(PO.pattern) : 0;
   renderHeader(); renderFx(); renderAll(); autosave();
   return true;
@@ -1731,7 +1798,7 @@ function loadBytes(b) {
 function loadTemplate(i) {
   G.cs_template(i);
   post({ t: "play", on: false });
-  syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
+  UN.gest++; undoNote(0, L.size); syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
   U.pat = proj(PO.pattern);
   renderHeader(); renderFx(); renderAll(); autosave();
 }
@@ -2515,6 +2582,7 @@ async function boot() {
   dragNum("swingBox", PO.swing, 50, 75);
   $("root").onchange = e => { proj(PO.root, +e.target.value); renderAll(); };
   $("scale").onchange = e => { proj(PO.scale, +e.target.value); renderAll(); };
+  undoReset(); $("undoBtn").onclick = undo; $("redoBtn").onclick = redo;
   $("play").onclick = togglePlay;
   $("rec").onclick = toggleRec;
   $("tabStep").onclick = () => setMode("step");
