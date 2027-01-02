@@ -18,3 +18,7 @@ OPL3, SNES och PC Engine ligger sist i `Chip`, så äldre projekt låter som fö
 ## Spelljud
 
 Kategorin "Spel" skrivs av `gen_presets.py` (72 ljud i stil med kända spel). Inga samplingar eller melodier från spelen. `GAMES` i template.html har spelets namn och chippets äkta läge för varje ljud.
+
+## Arbetsminne för ljud
+
+Varje spår minns hur man lämnade varje ljud (32 byte ljud + TrackExt 18-31) tills sidan stängs eller en annan låt öppnas. Samma sak ska göras på Teensyn: i RAM tills den stängs av. Se `SND` i template.html.

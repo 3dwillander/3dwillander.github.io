@@ -131,6 +131,11 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 10
 .presets button { text-align: left; padding: 4px 7px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .presets button.cur { border-color: var(--c); color: var(--c); }
 .cats button.empty { opacity: .3; }
+.presets button.mod::before { content: "● "; color: #ffb454; font-size: 9px; vertical-align: 1px; }
+.presets .saverow { grid-column: 1/-1; display: flex; gap: 4px; position: sticky; bottom: 0; background: #17171f; padding-top: 4px; }
+.presets .saverow button { flex: 1; }
+.presets button.own { grid-column: 1/-1; }
+.presets button.orig:disabled { opacity: .35; }
 .presets button.save { text-align: center; border-style: dashed; color: var(--dim); }
 .cats .allchips { margin-left: auto; font-size: 11px; }
 .presets button i { font-style: normal; color: var(--dim); font-size: 10px; margin-left: 4px; }
@@ -565,7 +570,7 @@ function undoNote(o, len) {
     UN.ref[i] = v; if (undoSkips(i)) continue;
     if (!g) {
       const now = performance.now(), key = UN.key || "g" + UN.gest, c = UN.cur;
-      if (!c || c.key !== key || (!UN.key && !UN.down && now - c.at > 700)) { UN.cur = { key, old: new Map() }; UN.back.push(UN.cur); if (UN.back.length > 200) UN.back.shift(); UN.fwd = []; }
+      if (!c || c.key !== key || (!UN.key && !UN.down && now - c.at > 700)) { UN.cur = { key, old: new Map(), snd: sndState() }; UN.back.push(UN.cur); if (UN.back.length > 200) UN.back.shift(); UN.fwd = []; }
       g = UN.cur; g.at = now;
     }
     if (!g.old.has(i)) g.old.set(i, was);
@@ -586,7 +591,7 @@ function undoStep(from, to, word) {
   const g = from.pop(); UN.cur = null; if (!g) return undoButtons();
   const m = mem(), inv = new Map(), keys = [...g.old.keys()].sort((a, b) => a - b);
   for (const o of keys) { inv.set(o, m[L.proj + o]); m[L.proj + o] = UN.ref[o] = g.old.get(o); }
-  to.push({ key: null, old: inv, at: 0 });
+  to.push({ key: null, old: inv, at: 0, snd: sndState() }); if (g.snd) sndRestore(g.snd);
   UN.busy = true;
   if (keys.length > 4000) syncAll();
   else for (let i = 0; i < keys.length;) { let j = i; while (j + 1 < keys.length && keys[j + 1] - keys[j] < 16) j++; sync(L.proj + keys[i], keys[j] - keys[i] + 1); i = j + 1; }
@@ -603,7 +608,7 @@ document.addEventListener("keydown", e => {
   if (k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); } else if (k === "y") { e.preventDefault(); redo(); }
 });
 
-function sync(abs, len) { undoNote(abs - L.proj, len); post({ t: "w", o: abs - L.proj, b: mem().slice(abs, abs + len) }); dirty(); }
+function sync(abs, len) { undoNote(abs - L.proj, len); post({ t: "w", o: abs - L.proj, b: mem().slice(abs, abs + len) }); dirty(); sndMark(); }
 
 // ==================== Tillstånd ====================
 const U = {
@@ -766,7 +771,7 @@ function renderTracks() {
 function selectTrack(t) {
   U.sel = t; U.selStep = -1; U.oct[t] = null;
   if (AU.mode) { AU.held.clear(); post({ t: "au", m: AU.mode, tr: t }); }
-  const p = presetList.find(q => q.name === curPresetName(t));
+  const p = curPreset(t);
   if (p) U.cat = p.cat;
   renderAll();
 }
@@ -1230,11 +1235,13 @@ function saveSound() {
   const i = list.findIndex(m => m.name === name);
   if (i >= 0) { if (!confirm(`Det finns redan ett ljud som heter "${name}". Skriva över?`)) return; list[i].sound = snd; list[i].ext = ext; }
   else list.push({ name, sound: snd, ext });
-  mineStore(list); loadPresets(); setTrackName(t, name.slice(0, 11)); U.cat = CAT_MINE; renderAll(); toast(`Sparat under ★ Mina: ${name}`);
+  mineStore(list); loadPresets(); for (let u = 0; u < TRACKS; u++) SND.mem.delete(u + "|★" + name); SND.mem.delete(t + "|" + SND.pre[t].key); SND.pre[t] = { key: "★" + name, own: SND.pre[t].own }; setTrackName(t, name.slice(0, 11)); U.cat = CAT_MINE; renderAll(); toast(`Sparat under ★ Mina: ${name}`);
 }
 function deleteMine(p) {
   if (!confirm(`Ta bort "${p.name}" från ★ Mina?`)) return;
-  const list = mineLoad(); list.splice(p.j, 1); mineStore(list); loadPresets(); renderSound();
+  const list = mineLoad(); list.splice(p.j, 1); mineStore(list); loadPresets();
+  for (let t = 0; t < TRACKS; t++) { const k = presetKey(p); SND.mem.delete(t + "|" + k); if (SND.pre[t].key === k) SND.pre[t] = { key: "#" + sound(t, SO.chip), own: SND.pre[t].own }; }
+  rerenderSound();
 }
 function loadPresets() {
   presetList = [];
@@ -1246,36 +1253,76 @@ function loadPresets() {
   }
   presetList.push(...mineToPresets());
 }
-// Spelljud och egna ljud ställer också in chippets äkta läge. Spårets eget läge sparas undan och kommer tillbaka vid nästa vanliga ljud
+// ---- Arbetsminne för ljud: varje spår minns hur du lämnade varje ljud, tills sidan stängs eller en annan låt öppnas ----
+// SND.pre[t] = { key, own }: vilket ljud spåret bygger på ("" = låtens eget, "#n" = råa chippet) och spårets egna chipläge (TrackExt 18-31)
+// SND.mem: "spår|ljud" -> { snd, ext }. SND.last: "spår|chip" -> senaste ljudet på det chippet
+const SND = { pre: [], mem: new Map(), last: new Map(), raf: 0 };
+const sndState = () => ({ pre: SND.pre.slice(), mem: SND.mem, last: SND.last });
+function sndRestore(s) { SND.pre = s.pre.slice(); SND.mem = s.mem; SND.last = s.last; }
 const shortName = n => new TextDecoder().decode(new TextEncoder().encode(n).slice(0, 11));
+const presetKey = p => (p.user ? "★" : "") + p.name;
+const presetBy = k => presetList.find(q => presetKey(q) === k);
+const sndGet = t => mem().slice(tOff(t), tOff(t) + 32);
 const extGet = t => Array.from({ length: 32 - TX.sidModel }, (_, i) => tx(t, TX.sidModel + i));
 const extSet = (t, a) => a.forEach((x, i) => { if (tx(t, TX.sidModel + i) !== x) tx(t, TX.sidModel + i, x); });
-function presetExt(t, p) {
-  U.ext = U.ext || {};
-  if (U.ext[t] && extGet(t).join() === U.ext[t].now) extSet(t, U.ext[t].was);
-  else if (GAMES[curPresetName(t)]) extSet(t, extGet(t).fill(0));
-  delete U.ext[t];
-  const g = !p.user && GAMES[p.name];
-  if (!g && !p.ext) return;
-  const was = extGet(t), nu = p.ext ? p.ext.slice() : was.slice().fill(0);
-  if (g) for (const [k, v] of Object.entries(g[1])) [].concat(v).forEach((x, i) => { nu[TX[k] - TX.sidModel + i] = x; });
-  extSet(t, nu); U.ext[t] = { was, now: nu.join() };
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+// chipläget som ljudet ska ha från början
+function presetExt(p, own) {
+  if (p.ext) return p.ext.slice();
+  const g = !p.user && GAMES[p.name]; if (!g) return own.slice();
+  const e = own.slice().fill(0);
+  for (const [k, v] of Object.entries(g[1])) [].concat(v).forEach((x, i) => { e[TX[k] - TX.sidModel + i] = x; });
+  return e;
 }
-function applyPreset(t, p) {
-  const o = tOff(t);
-  presetExt(t, p);
-  mem().set(p.sound, o);
-  sync(o, 32);
+// Ny låt: ta reda på vilket ljud varje spår bygger på innan något ändras
+function sndInit() {
+  SND.mem = new Map(); SND.last = new Map(); SND.pre = [];
+  for (let t = 0; t < TRACKS; t++) {
+    const s = sndGet(t), p = presetList.find(q => same(q.sound, s)) || presetList.find(q => q.sound.every((v, i) => v === s[i] || (i >= 2 && i < 6)));
+    SND.pre[t] = { key: p ? presetKey(p) : "", own: p && (p.ext || GAMES[p.name]) ? extGet(t).fill(0) : extGet(t) };
+  }
+}
+const curPreset = t => SND.pre[t] && SND.pre[t].key ? presetBy(SND.pre[t].key) : undefined;
+function sndEdited(t) {
+  const p = curPreset(t); if (!p) return false;
+  return !same(sndGet(t), p.sound) || !same(extGet(t), presetExt(p, SND.pre[t].own));
+}
+function sndStash(t) {
+  const { key } = SND.pre[t], id = t + "|" + key;
+  if (curPreset(t) && !sndEdited(t)) SND.mem.delete(id); else SND.mem.set(id, { snd: sndGet(t), ext: extGet(t) });
+  SND.last.set(t + "|" + sound(t, SO.chip), key);
+}
+// Byt till ett ljud: så som du lämnade det, annars originalet
+function sndLoad(t, key) {
+  const own = SND.pre[t].own, m = SND.mem.get(t + "|" + key), p = presetBy(key); if (!m && !p) return false;
+  extSet(t, m ? m.ext : presetExt(p, own));
+  mem().set(m ? m.snd : p.sound, tOff(t)); sync(tOff(t), 32);
   const old = trackName(t);
-  if (!old || presetList.some(q => shortName(q.name) === old)) setTrackName(t, p.name);
-  U.view[t] = null; U.oct[t] = null;
-  renderAll();
+  if (p && (!old || presetList.some(q => shortName(q.name) === old))) setTrackName(t, p.name);
+  SND.pre[t] = { key, own };
+  U.view[t] = null; U.oct[t] = null; renderAll();
   audition(t, { note: isDrum(t) ? drumNote(t) : (defaultOct(t) + 1) * 12 + proj(PO.root) + 12, vel: 110 });
+  return true;
 }
-function curPresetName(t) {
-  const snd = mem().slice(tOff(t), tOff(t) + 32);
-  const p = presetList.find(q => q.sound.every((v, i) => v === snd[i] || (i >= 2 && i < 6)));
-  return p ? p.name : null;
+function applyPreset(t, p) { sndStash(t); sndLoad(t, presetKey(p)); }
+function sndOriginal(t) { const k = SND.pre[t].key; SND.mem.delete(t + "|" + k); sndLoad(t, k); toast("Originalet är tillbaka. ↶ ångrar"); }
+function pickChip(t, i) {
+  const ch = sound(t, SO.chip); if (i === ch) return;
+  sndStash(t);
+  const k = SND.last.get(t + "|" + i); if (k !== undefined && sndLoad(t, k)) return;
+  const own = SND.pre[t].own; extSet(t, own);
+  chipDefaults(t, ch, i); sound(t, SO.chip, i); if (i === 4 && !sound(t, SO.filter)) sound(t, SO.filter, 1);
+  SND.pre[t] = { key: "#" + i, own };
+  renderAll(); audition(t, { note: (defaultOct(t) + 1) * 12 + 12 + proj(PO.root), vel: 110 });
+}
+// Prick på ändrade ljud och Original-knappen, också medan man vrider
+function sndMark() {
+  if (SND.raf) return;
+  SND.raf = requestAnimationFrame(() => {
+    SND.raf = 0; if (!SND.pre.length) return; const on = sndEdited(U.sel);
+    for (const b of document.querySelectorAll(".presets .cur")) b.classList.toggle("mod", on);
+    for (const b of document.querySelectorAll(".presets .orig")) b.disabled = !on;
+  });
 }
 // De nya chippen läser andra inställningar ur samma plats: börja om från något som låter
 function chipDefaults(t, from, to) {
@@ -1295,7 +1342,7 @@ function renderPicker(t, chips, cats, pr) {
   const ch = sound(t, SO.chip);
   // chip
   chips.textContent = "";
-  CHIPS.forEach((n, i) => chips.append(el("button", { class: i === ch ? "on" : "", onclick: () => { chipDefaults(t, ch, i); sound(t, SO.chip, i); if (i === 4 && !sound(t, SO.filter)) sound(t, SO.filter, 1); renderAll(); audition(t, { note: (defaultOct(t) + 1) * 12 + 12 + proj(PO.root), vel: 110 }); } }, n)));
+  CHIPS.forEach((n, i) => chips.append(el("button", { class: i === ch ? "on" : "", onclick: () => pickChip(t, i) }, n)));
   // kategorier och ljudkort
   cats.textContent = "";
   // bara valt chip, om man inte slagit på "Alla chip"
@@ -1305,17 +1352,22 @@ function renderPicker(t, chips, cats, pr) {
   CATS.forEach((n, i) => { const c = count(i) || (i === CAT_MINE ? 1 : 0); cats.append(el("button", { class: (i === U.cat ? "on" : "") + (c ? "" : " empty"), disabled: !c, onclick: () => { U.cat = i; rerenderSound(); } }, n)); });
   cats.append(el("button", { class: "allchips" + (U.allChips ? " on" : ""), title: "Visa ljud från alla chip, inte bara " + CHIPS[ch], onclick: () => { U.allChips = !U.allChips; rerenderSound(); } }, U.allChips ? "Alla chip ✓" : "Alla chip"));
   pr.textContent = "";
-  const cur = curPresetName(t);
+  const cur = SND.pre[t].key;
+  // låtens eget ljud, om det inte är ett av de färdiga
+  const own0 = SND.mem.get(t + "|");
+  if (cur === "" || own0) pr.append(el("button", { class: "own" + (cur === "" ? " cur" : ""), title: "Ljudet som spåret hade när låten öppnades, med dina ändringar", onclick: () => { if (cur !== "") { sndStash(t); sndLoad(t, ""); } } }, "♪ Låtens ljud", el("i", {}, CHIP_SHORT[cur === "" ? ch : own0.snd[0]])));
   presetList.filter(p => p.cat === U.cat && fits(p)).sort((a, b) => (a.sound[0] !== ch) - (b.sound[0] !== ch))
     .forEach(p => {
-      const b = el("button", { class: p.name === cur ? "cur" : "", title: CHIPS[p.sound[0]] + (GAMES[p.name] ? " · i stil med " + GAMES[p.name][0] : "") + (p.user ? " · högerklick = ta bort" : ""), onclick: () => applyPreset(t, p) },
+      const b = el("button", { class: (presetKey(p) === cur ? "cur" + (sndEdited(t) ? " mod" : "") : SND.mem.has(t + "|" + presetKey(p)) ? "mod" : ""), title: CHIPS[p.sound[0]] + (GAMES[p.name] ? " · i stil med " + GAMES[p.name][0] : "") + (p.user ? " · högerklick = ta bort" : ""), onclick: () => applyPreset(t, p) },
         p.name, GAMES[p.name] && !p.user ? el("small", { class: "game" }, GAMES[p.name][0]) : null, U.allChips ? el("i", {}, CHIP_SHORT[p.sound[0]]) : null);
       if (p.user) b.addEventListener("contextmenu", e => { e.preventDefault(); deleteMine(p); });
       pr.append(b);
     });
   if (U.cat === CAT_MINE && !presetList.some(p => p.user && fits(p)))
     pr.append(el("span", { class: "hint", style: "grid-column:1/-1;margin:0" }, U.allChips ? "Inga egna ljud än. Skruva fram ett ljud och tryck Spara ljud." : "Inga egna ljud för " + CHIPS[ch] + " än."));
-  pr.append(el("button", { class: "save", style: "grid-column:1/-1", onclick: saveSound, title: "Spara spårets ljud under ★ Mina" }, "💾 Spara ljud"));
+  pr.append(el("div", { class: "saverow" },
+    presetBy(cur) ? el("button", { class: "save orig", disabled: !sndEdited(t), onclick: () => sndOriginal(t), title: "Ta bort dina ändringar i det här ljudet" }, "↺ Original") : null,
+    el("button", { class: "save", onclick: saveSound, title: "Spara spårets ljud under ★ Mina" }, "💾 Spara ljud")));
 }
 const rerenderSound = () => U.mode === "sound" ? renderSoundView() : renderSound();
 function renderSound() {
@@ -1862,7 +1914,7 @@ function autosave() {
 function loadBytes(b) {
   if (!okSize(b.length) || String.fromCharCode(b[0], b[1], b[2], b[3]) !== "CHS2") { toast("Inte ett chipstation-projekt (eller en äldre version)"); return false; }
   mem().fill(0, L.proj, L.proj + L.size); mem().set(b, L.proj);
-  UN.gest++; undoNote(0, L.size); syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
+  UN.gest++; undoNote(0, L.size); sndInit(); syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
   U.pat = proj(PO.pattern) < PATTERNS ? proj(PO.pattern) : 0;
   renderHeader(); renderFx(); renderAll(); autosave();
   return true;
@@ -1870,7 +1922,7 @@ function loadBytes(b) {
 function loadTemplate(i) {
   G.cs_template(i);
   post({ t: "play", on: false });
-  UN.gest++; undoNote(0, L.size); syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
+  UN.gest++; undoNote(0, L.size); sndInit(); syncAll(); U.selStep = -1; U.songSel = -1; U.view.fill(null); U.oct.fill(null); U.lastNote.fill(null);
   U.pat = proj(PO.pattern);
   renderHeader(); renderFx(); renderAll(); autosave();
 }
@@ -2649,6 +2701,7 @@ async function boot() {
   } catch (e) {}
   U.pat = proj(PO.pattern) < PATTERNS ? proj(PO.pattern) : 0;
   for (let t = 0; t < TRACKS; t++) mem()[tOff(t) + TO.clip] = U.pat;
+  sndInit();
   renderHeader(); renderPerf(); renderAll();
   dragNum("tempoBox", PO.tempo, 60, 200);
   dragNum("swingBox", PO.swing, 50, 75);
