@@ -116,6 +116,14 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 10
 .qbox { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
 .qbox button, .qbox select { padding: 3px 7px; } .qbox select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .qbox .lbl { align-self: center; }
+#ryBtn.on { background: var(--c); border-color: var(--c); color: #000; }
+#rytm { display: flex; gap: 14px; margin: 4px 0 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #101017; } #rytm.hidden { display: none; }
+#ryCv { width: 300px; aspect-ratio: 1; flex: none; cursor: pointer; } #ryCtl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.ryrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .ryrow h4 { width: 100%; margin: 0; font-size: 12px; color: var(--dim); } .ryrow .seg button { padding: 5px 8px; }
+.rynum b { min-width: 30px; text-align: center; align-self: center; } .rymeet { color: var(--dim); font-size: 11px; }
+.rybeats, .rycells { display: grid; gap: 4px; width: 100%; grid-template-columns: repeat(8, 1fr); } .rybeats button, .rycells button { padding: 6px 2px; min-width: 0; } .rybeats { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.rybeats button.on, .rycells button.on { background: var(--panel2); border-color: var(--c); } .ryic { display: flex; gap: 2px; justify-content: center; } .ryic i { width: 5px; height: 12px; border-radius: 2px; background: #33334a; } .ryic i.h { background: var(--c); }
+@media (max-width: 760px) { #rytm { flex-direction: column; align-items: center; } #ryCtl { width: 100%; } }
 .qbox #qRec.on { background: var(--c); border-color: var(--c); color: #000; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; padding: 3px 7px; background: var(--panel2); }
@@ -279,6 +287,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   <section class="panel" id="gridPanel">
     <h3 id="gridTitle">STEG</h3>
     <div class="tools" id="tools"></div>
+    <div id="rytm" class="hidden"><canvas id="ryCv"></canvas><div id="ryCtl"></div></div>
     <div id="gridWrap"><canvas id="grid"></canvas></div>
     <div class="pads" id="pads"></div>
     <div class="insp" id="insp"></div>
@@ -1046,6 +1055,7 @@ function renderTools() {
     el("button", { onclick: randomize, title: "Slumpa toner i skalan" }, "🎲 Slump"),
     el("button", { onclick: mutate, title: "Ändra lite i det som finns" }, "Mutera"),
     el("button", { onclick: euclid, title: "Jämnt utspridda slag" }, "Euklid"),
+    el("button", { id: "ryBtn", class: RY.open ? "on" : "", onclick: () => { RY.open = !RY.open; renderTools(); }, title: "Polyrytm, polymeter och rytmceller i en cirkel" }, "◯ RYTM"),
     el("span", { class: "qbox" },
       el("button", { id: "qGo", onclick: () => quantize(false), title: "Dra spårets toner i mönstret till rutnätet (Skift+Q)" }, "Quantize"),
       el("button", { onclick: () => quantize(true), title: "Quantize på alla åtta spår i mönstret" }, "Alla"),
@@ -1072,6 +1082,7 @@ function renderTools() {
       el("div", { class: "seg" },
         el("button", { onclick: () => moveWin(t, -12), title: "Visa oktaven under. Tonerna ändras inte" }, "▼"), el("button", { onclick: () => moveWin(t, 0), title: "Centrera fönstret på tonerna" }, "◎"),
         el("button", { onclick: () => moveWin(t, 12), title: "Visa oktaven över. Tonerna ändras inte" }, "▲"))])].filter(Boolean));
+  renderRytm();
   $("gridTitle").innerHTML = "";
   $("gridTitle").append(el("span", { style: `color:${tc(t)}` }, `${t + 1} ${trackName(t).toUpperCase()}`), ` · MÖNSTER ${c + 1}`,
     el("span", { class: "spacer", style: "flex:1" }), el("span", { style: "font-weight:400" }, gridDrumView() ? "klick = slag · högerklick/håll = välj" : "klick = ton · dra = måla · högerklick/håll = välj"));
@@ -1125,6 +1136,97 @@ function mutate() {
     } else if (x.note && r < 0.33) { x.flags = (x.flags & ~7) | 1; stepPut(t, c, s, x, true); changed++; }
   }
   syncClip(t, c); renderAll(); toast(changed ? "Muterat" : "Inget att mutera");
+}
+// ---- RYTM: polyrytm, polymeter och celler ----
+// RY.seq = tonerna som fördelas om, RY.sig = mönstret så som panelen skrev det (då är seq fortfarande rätt)
+const RY = { open: false, exact: true, seq: [], sig: "", made: false, beat: 0, raf: 0 };
+const ryRead = (t, c) => { const a = []; for (let s = 0; s < clipLen(t, c); s++) { const x = stepGet(t, c, s); if (x.note) a.push({ s, x }); } return a; };
+const rySig = (t, c) => t + "|" + c + "|" + ryRead(t, c).map(q => q.s + "," + q.x.note + "," + q.x.micro).join(" ");
+function rySeq(t, c) {
+  if (RY.sig !== rySig(t, c)) { RY.seq = ryRead(t, c).map(q => q.x); RY.made = false; }
+  if (!RY.seq.length) { const x = blankStep(); x.note = isDrum(t) ? (gridSamples ? 60 : drumNote(t)) : stdNote(t); if (gridSamples) x.lock[0] = knob(t, 0); x.len = isDrum(t) ? 2 : defaultLen(t); return [x]; }
+  return RY.seq;
+}
+const ryCopy = (x, micro) => ({ ...x, micro, lock: x.lock.slice() });
+// k slag jämnt över hela mönstret. Exakt: mellan stegen med Tajming. Annars närmaste steg (euklid)
+function ryPoly(k) {
+  const t = U.sel, c = U.pat, n = clipLen(t, c), seq = rySeq(t, c), sw = qSwing(), out = new Map();
+  k = clamp(k, 1, n);
+  for (let i = 0; i < k; i++) {
+    let p = RY.exact ? qPlace(i * n * 12 / k, n, sw) : { s: Math.floor(i * n / k), m: 0 };
+    while (out.has(p.s) && p.s < n - 1) p = { s: p.s + 1, m: clamp(p.m - 12, -11, 11) };
+    out.set(p.s, ryCopy(seq[i % seq.length], p.m));
+  }
+  for (let s = 0; s < STEPS; s++) stepPut(t, c, s, out.get(s) || blankStep(), true);
+  syncClip(t, c); RY.seq = seq; RY.sig = rySig(t, c); RY.made = true; U.selStep = -1; renderAll();
+}
+function ryLen(v) { v = clamp(v, 1, STEPS); const k = ryRead(U.sel, U.pat).length, made = RY.made && RY.sig === rySig(U.sel, U.pat); setClipLen(v); if (made) ryPoly(k); }
+// cell = fyra bitar, ett per steg i taktslaget
+function ryCell(t, c, b, cell, seq) {
+  const n = clipLen(t, c);
+  for (let i = 0; i < 4 && b * 4 + i < n; i++) {
+    const s = b * 4 + i, x = stepGet(t, c, s);
+    if (!(cell >> i & 1)) { if (x.note) stepPut(t, c, s, blankStep(), true); } else if (!x.note) stepPut(t, c, s, ryCopy(seq[s % seq.length], 0), true);
+  }
+}
+const ryCellAt = (t, c, b) => { let v = 0; for (let i = 0; i < 4; i++) if (b * 4 + i < clipLen(t, c) && stepGet(t, c, b * 4 + i).note) v |= 1 << i; return v; };
+function rySetCell(cell) {
+  const t = U.sel, c = U.pat, seq = rySeq(t, c), nb = Math.ceil(clipLen(t, c) / 4);
+  ryCell(t, c, RY.beat, cell, seq); syncClip(t, c); RY.seq = seq; RY.sig = rySig(t, c); RY.made = false; RY.beat = (RY.beat + 1) % nb; renderAll();
+}
+function ryDice() {
+  const t = U.sel, c = U.pat, seq = rySeq(t, c), nb = Math.ceil(clipLen(t, c) / 4), pick = Array.from({ length: 3 }, () => 1 + Math.floor(Math.random() * 15));
+  pick[0] |= 1;                                                  // börja på ettan, och återanvänd några få celler så att det blir en rytm
+  for (let b = 0; b < nb; b++) ryCell(t, c, b, b % 4 === 0 ? pick[0] : b % 4 === 3 ? pick[2] : pick[1], seq);
+  syncClip(t, c); RY.seq = seq; RY.sig = rySig(t, c); RY.made = false; renderAll();
+}
+function ryMeet() {
+  const g = (a, b) => b ? g(b, a % b) : a, c = U.pat; let l = 1, k = 0;
+  for (let t = 0; t < TRACKS; t++) { if (!ryRead(t, c).length || trk(t, TO.mute)) continue; const R = clipRate(t, c), v = clipLen(t, c) * (R === 0 ? 4 : R === 2 ? 1 : 2); l = l / g(l, v) * v; k++; }
+  const bars = l / 32; if (k < 2) return "";
+  return bars <= 1 ? "Alla spår möts varje takt" : `Alla spår möts efter ${Number.isInteger(bars) ? bars : bars.toFixed(1).replace(".", ",")} takter`;
+}
+function renderRytm() {
+  $("rytm").classList.toggle("hidden", !RY.open); if (!RY.open) return;
+  const t = U.sel, c = U.pat, n = clipLen(t, c), k = ryRead(t, c).length, box = $("ryCtl"), nb = Math.ceil(n / 4); box.textContent = ""; $("rytm").style.setProperty("--c", tc(t));
+  if (RY.beat >= nb) RY.beat = 0;
+  const num = (v, set, title) => el("div", { class: "seg rynum", title }, el("button", { onclick: () => set(v - 1) }, "−"), el("b", {}, String(v)), el("button", { onclick: () => set(v + 1) }, "+"));
+  const quick = (a, cur, set) => el("div", { class: "seg" }, a.map(v => el("button", { class: v === cur ? "on" : "", onclick: () => set(v) }, String(v))));
+  box.append(
+    el("div", { class: "ryrow" }, el("h4", {}, "Polyrytm"), num(k, v => ryPoly(v), "Antal slag, jämnt över mönstret"), quick([3, 4, 5, 6, 7, 9, 11].filter(v => v <= n), k, ryPoly),
+      el("div", { class: "seg" }, ["Exakt", "På steg"].map((s, i) => el("button", { class: RY.exact === !i ? "on" : "", title: i ? "Slagen hamnar på närmaste steg" : "Slagen hamnar helt jämnt, även mellan stegen", onclick: () => { const re = RY.made && RY.sig === rySig(t, c); RY.exact = !i; re ? ryPoly(k) : renderRytm(); } }, s)))),
+    el("div", { class: "ryrow" }, el("h4", {}, "Polymeter"), num(n, ryLen, "Spårets längd i steg"), quick([3, 5, 7, 9, 11, 12, 13, 15, 16], n, ryLen), el("span", { class: "rymeet" }, ryMeet())),
+    el("div", { class: "ryrow" }, el("h4", {}, "Möjligheter"), el("button", { onclick: ryDice, title: "Slumpa celler i hela mönstret. Tonerna behålls" }, "🎲 Slumpa"),
+      el("div", { class: "rybeats" }, Array.from({ length: nb }, (_, b) => el("button", { class: b === RY.beat ? "on" : "", title: "Taktslag " + (b + 1), onclick: () => { RY.beat = b; renderRytm(); } }, ryIcon(ryCellAt(t, c, b))))),
+      el("div", { class: "rycells" }, Array.from({ length: 16 }, (_, v) => el("button", { class: v === ryCellAt(t, c, RY.beat) ? "on" : "", onclick: () => rySetCell(v) }, ryIcon(v))))));
+  if (!RY.raf) RY.raf = requestAnimationFrame(ryDraw);
+}
+const ryIcon = v => el("span", { class: "ryic" }, [0, 1, 2, 3].map(i => el("i", { class: v >> i & 1 ? "h" : "" })));
+const ryR = (t, R) => R * (1 - t * 0.108);
+function ryDraw() {
+  RY.raf = 0; if (!RY.open || U.mode !== "step") return;
+  const cv = $("ryCv"), W = cv.clientWidth, dpr = window.devicePixelRatio || 1; RY.raf = requestAnimationFrame(ryDraw); if (!W || document.hidden) return;
+  if (cv.width !== Math.round(W * dpr)) cv.width = cv.height = Math.round(W * dpr);
+  const g = cv.getContext("2d"), c = U.pat, st = U.status, play = st && st.playing && st.pattern === c && ctx, R = W / 2 - 12; g.setTransform(dpr, 0, 0, dpr, W * dpr / 2, W * dpr / 2); g.clearRect(-W, -W, 2 * W, 2 * W);
+  for (const t of [...Array(TRACKS).keys()].filter(t => t !== U.sel).concat(U.sel)) {
+    const n = clipLen(t, c), hits = ryRead(t, c), sel = t === U.sel, r = ryR(t, R); if (!hits.length && !sel) continue;
+    const dim = trk(t, TO.mute) ? 0.25 : 1, at = (s, q = r) => { const a = s / n * 2 * Math.PI - Math.PI / 2; return [Math.cos(a) * q, Math.sin(a) * q]; }, h = play ? heardPos(t, c) : -1;
+    g.strokeStyle = g.fillStyle = TCOL[t]; g.lineWidth = sel ? 1.5 : 1; g.globalAlpha = dim * (sel ? 0.5 : 0.18); g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke();
+    if (sel) for (let s = 0; s < n; s++) { const [x, y] = at(s); g.beginPath(); g.arc(x, y, 1.8, 0, 7); g.fill(); }
+    const P = hits.map(q => at(q.s + q.x.micro / 12));
+    g.globalAlpha = dim * (sel ? 0.9 : 0.25); if (P.length > 1) { g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.stroke(); if (sel) { g.globalAlpha = 0.08 * dim; g.fill(); } }
+    hits.forEach((q, i) => { const d = h < 0 ? 9 : (h - q.s - q.x.micro / 12 + n) % n, f = Math.max(0, 1 - d / 1.5); g.globalAlpha = dim * Math.min(1, (sel ? 0.95 : 0.5) + f); g.beginPath(); g.arc(P[i][0], P[i][1], (sel ? 4.5 : 3) + f * 5, 0, 7); g.fill(); });
+    if (h >= 0) { const [x, y] = at(h), [x0, y0] = at(h, r - 9); g.globalAlpha = dim; g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x, y); g.stroke(); }
+  }
+  g.globalAlpha = 1; g.fillStyle = "#e8e8f0"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = "bold 13px ui-monospace, monospace"; g.fillText(ryRead(U.sel, c).length + ":" + clipLen(U.sel, c), 0, 0);
+}
+// Tryck i cirkeln: på det valda spårets ring slås ett steg av eller på, på en annan ring väljs det spåret
+function ryTap(e) {
+  const b = $("ryCv").getBoundingClientRect(), x = e.clientX - b.left - b.width / 2, y = e.clientY - b.top - b.height / 2, R = b.width / 2 - 12, r = Math.hypot(x, y), c = U.pat;
+  let t = -1, d = 99; for (let u = 0; u < TRACKS; u++) { if (u !== U.sel && !ryRead(u, c).length) continue; const q = Math.abs(ryR(u, R) - r) - (u === U.sel ? 5 : 0); if (q < d) { d = q; t = u; } }
+  if (d > 14) return; if (t !== U.sel) return selectTrack(t);
+  const n = clipLen(t, c), s = Math.round((Math.atan2(y, x) + Math.PI / 2 + 2 * Math.PI) / (2 * Math.PI) * n) % n, seq = rySeq(t, c);
+  stepPut(t, c, s, stepGet(t, c, s).note ? blankStep() : ryCopy(seq[s % seq.length], 0)); RY.seq = seq; RY.sig = rySig(t, c); RY.made = false; renderAll();
 }
 // ---- Quantize ----
 // Räknas i tolftedels steg, samma mått som stegens Tajming. Rutnätet i sextondelar * 12
@@ -1192,7 +1294,7 @@ function recLen(t, c, v) {
 function recTrim() {
   if (Q.end !== 3 || RC.t < 0) return; const { t, c, len0 } = RC;
   let last = -1; for (let s = 0; s < clipLen(t, c); s++) if (stepGet(t, c, s).note) last = s;
-  recLen(t, c, LENS.find(v => v > last && v >= len0) || clipLen(t, c));
+  recLen(t, c, last < len0 ? len0 : LENS.find(v => v > last) || clipLen(t, c));
 }
 // Ersätt: rensa stegen fram till strax före ljudmotorn, utom de som spelats in i det här varvet
 function recErase(t, c, n) {
@@ -2833,6 +2935,7 @@ async function boot() {
   dragNum("swingBox", PO.swing, 50, 75);
   $("root").onchange = e => { proj(PO.root, +e.target.value); renderAll(); };
   $("scale").onchange = e => { proj(PO.scale, +e.target.value); renderAll(); };
+  $("ryCv").addEventListener("click", ryTap);
   undoReset(); $("undoBtn").onclick = undo; $("redoBtn").onclick = redo;
   $("play").onclick = togglePlay;
   $("rec").onclick = toggleRec;

@@ -30,3 +30,7 @@ Räknas i tolftedels steg (Step.micro). Inspelning på rutnätet eller fritt, ut
 ## Inspelning vid mönstrets slut
 
 Stanna, Lägg på, Ersätt eller Förläng (till 64 steg, tomma takter klipps). Se `RC` i template.html. `cs_anchor` låter ett spår få ny längd mitt i låten utan att hoppa. På lådan: SHIFT + REC byter läge.
+
+## Rytm
+
+Polyrytm (k slag jämnt över mönstret med Step.micro), polymeter (valfri längd 1-64) och 16 fyrstegsceller. Allt skrivs som vanliga steg, så motorn och formatet är oförändrade. Se `RY` i template.html.

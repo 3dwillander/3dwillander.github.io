@@ -497,7 +497,7 @@ void Station::render(int frames) {
     st.note[t] = voice[t].active ? (uint8_t)voice[t].baseNote : 0;
   }
   auVoice.peak *= 0.6f;
-  st.frac = st.playing && trkTick[0] ? (uint8_t)(((trkTick[0] - 1) % 24 + fminf(0.99f, subSamples / subLen())) * 10) : 0;
+  st.frac = st.playing ? (uint8_t)((sub % 24 + fminf(0.99f, subSamples / subLen())) * 10) : 0;
   st.tempo = proj->tempo;
   st.songLen = proj->songLen;
   uint8_t m = 0;
