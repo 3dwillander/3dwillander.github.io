@@ -202,7 +202,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   #perfView { grid-template-columns: minmax(0, 1fr); }
   #soundView { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   #svSide { grid-column: 1 / -1; }
-  .sv-presets { max-height: 150px; }
+  .sv-presets { max-height: 250px; }
 }
 @media (max-width: 760px) {
   main { grid-template-columns: minmax(0, 1fr); padding: 8px; }
@@ -213,7 +213,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   .trk .chip { flex: 1; }
   .trk .empty { display: none; }
   .knob svg { width: 48px; height: 48px; }
-  .presets { max-height: 120px; }
+  .presets { max-height: 120px; } .sv-presets { max-height: 250px; }
   .pats { grid-template-columns: repeat(8, 1fr); }
   .pads { grid-template-columns: repeat(4, 1fr); }
   .mutes, .knobs.small.mixrow { grid-template-columns: repeat(4, 1fr); }
@@ -227,6 +227,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   #songBox { margin: 0 8px 8px; }
   #scope { display: none; }
 }
+.presets .game,#presets .game{display:block;font-size:10px;opacity:.65;font-weight:400;margin-top:1px;white-space:normal}
 .undo{display:flex;gap:4px}
 .undo button{font-size:18px;line-height:1;min-width:38px;padding-left:8px;padding-right:8px}
 .undo button:disabled{opacity:.35}
@@ -403,7 +404,7 @@ const MD_CARRIERS = [[3], [3], [3], [3], [1, 3], [1, 2, 3], [1, 2, 3], [0, 1, 2,
 const snesName = i => i < 16 ? SNES_NAMES[i] : paulaName(i);
 const FILTER_NAMES = ["Av", "Lågpass", "Bandpass", "Högpass", "MS-20 LP", "MS-20 HP"];
 const MDMUL_NAMES = ["×1", "×½", "×2", "×3", "×4", "×5", "×6", "×7", "×8", "×9", "×10", "×11", "×12", "×13", "×14", "×15"];
-const CATS = ["Bas", "Lead", "Arp", "Trummor", "Psy", "FX", "Keys", "★ Mina"];
+const CATS = ["Bas", "Lead", "Arp", "Trummor", "Psy", "FX", "Keys", "★ Mina", "🎮 Spel"];
 const CAT_MINE = 7;
 const SAMPLES = ["Kick", "Virvel", "Klapp", "Låg tom", "Hög tom", "Stängd hihat", "Öppen hihat", "Crash", "Kantslag", "Koskälla", "Zap", "Puka", "Orkesterslag", "Subdrop", "Ljus virvel", "Sunsoft-bas"];
 const SCALES = [["Kromatisk", 0xFFF], ["Moll", 0b010110101101], ["Dur", 0b101010110101], ["Frygisk", 0b010110101011],
@@ -1209,13 +1210,14 @@ function makeKnob({ label, get, set, min = 0, max = 127, fmt, color, def, locked
 }
 
 // ==================== Ljudkortet ====================
+const GAMES = {"Robotlead":["Mega Man 2",{"real":1}],"Robotbas":["Mega Man 2",{"real":1}],"Svamppluck":["Super Mario Bros.",{"real":1}],"Triforcelead":["The Legend of Zelda",{"real":1}],"Vampyrpuls":["Castlevania",{"real":1}],"Planetkuslig":["Metroid",{"real":1}],"Siliusbas":["Journey to Silius",{}],"Surfarkick":["Silver Surfer",{"real":1}],"Surfararp":["Silver Surfer",{"real":1}],"Ninjalead":["Ninja Gaiden",{"real":1}],"Kommandobrus":["Contra",{"real":1}],"Fluffpuls":["Kirby's Adventure",{"real":1}],"Blockmelodi":["Tetris",{"real":1}],"Blockbas":["Tetris",{"real":1}],"Fickarp":["Pokémon Röd/Blå",{"real":1}],"Fickbas":["Pokémon Röd/Blå",{"real":1}],"Drömölead":["Link's Awakening",{"real":1}],"Kommandolead":["Commando",{"real":1,"sidModel":1}],"Montybas":["Monty on the Run",{"real":1,"sidModel":1}],"Laddararp":["Ocean Loader",{"real":1,"sidModel":1}],"Trollkula":["Wizball",{"real":1,"sidModel":1}],"Karateklocka":["International Karate",{"real":1,"sidModel":1}],"Ninjapluck":["The Last Ninja",{"real":1,"sidModel":1}],"Sanxstråk":["Sanxion",{"real":1,"sidModel":1}],"Cyberbas":["Cybernoid",{"real":1,"sidModel":1}],"Turrikansync":["Turrican",{"real":1,"sidModel":1,"sidMod":1}],"Bestkör":["Shadow of the Beast",{}],"Beststråk":["Shadow of the Beast",{}],"Turrikanbrass":["Turrican II",{}],"Turrikanarp":["Turrican II",{}],"Flipperpiano":["Pinball Dreams",{}],"Lotusbas":["Lotus Turbo Challenge 2",{}],"Arenastab":["Speedball 2",{}],"Dödsbuzz":["Wings of Death",{}],"Xcesslead":["Lethal Xcess",{}],"Förtrolladarp":["Enchanted Land",{}],"Xenonbas":["Xenon 2",{}],"Gatubas":["Streets of Rage 2",{"real":1,"opDecay":[58,46,64,50],"opSus":[104,80,106,90]}],"Gatupiano":["Streets of Rage 2",{"real":1,"opDecay":[52,58,44,56],"opSus":[64,40,54,40]}],"Gatuackord":["Streets of Rage",{"real":1,"opDecay":[49,42,38,42],"opSus":[0,0,0,0]}],"Igelkottbas":["Sonic the Hedgehog",{"real":1,"opDecay":[29,26,49,48],"opSus":[54,44,94,85]}],"Igelkottlead":["Sonic the Hedgehog 2",{"real":1,"opDecay":[102,92,75,92],"opSus":[124,112,124,112]}],"Åskgitarr":["Thunder Force IV",{"real":1,"opDecay":[120,120,120,104],"opSus":[124,124,124,112]}],"Ninjakoto":["Shinobi III",{"real":1,"opDecay":[38,52,26,54],"opSus":[0,0,0,0]}],"Delfinpad":["Ecco the Dolphin",{"real":1,"opDecay":[120,112,120,112],"opSus":[124,112,124,112]}],"Stjärnbrass":["Gunstar Heroes",{"real":1,"opDecay":[116,90,110,90],"opSus":[124,110,124,110]}],"Undergubbe":["Alex Kidd in Miracle World",{}],"Monsterlead":["Wonder Boy III",{}],"Stjärnarp":["Phantasy Star",{}],"Helvetesgitarr":["Doom",{"real":1,"opDecay":[120,104,0,0],"opSus":[124,112,0,0]}],"Marsbas":["Doom",{"real":1,"opDecay":[49,54,0,0],"opSus":[74,90,0,0]}],"Piratmarimba":["Monkey Island",{"real":1,"opDecay":[23,38,0,0],"opSus":[0,0,0,0]}],"Piratorgel":["Monkey Island",{"real":1,"opDecay":[90,90,90,90],"opSus":[112,112,112,112]}],"Ökenpluck":["Dune",{"real":1,"opDecay":[35,62,26,58],"opSus":[0,0,0,0]}],"Rymdlead":["Tyrian",{"real":1,"opDecay":[116,92,87,92],"opSus":[124,112,124,112]}],"Prinsesstråk":["A Link to the Past",{}],"Prinsessharpa":["A Link to the Past",{}],"Djungelvatten":["Donkey Kong Country",{}],"Djungelklang":["Donkey Kong Country",{}],"Planetkör":["Super Metroid",{}],"Tidsflöjt":["Chrono Trigger",{}],"Tidsslap":["Chrono Trigger",{}],"Operastråk":["Final Fantasy VI",{}],"X-gitarr":["Mega Man X",{}],"Dinosaurtrumma":["Super Mario World",{}],"Fartbas":["F-Zero",{}],"Rävbrass":["Star Fox",{}],"Stenåldersbas":["Bonk's Adventure",{}],"Typlead":["R-Type",{}],"Soldatlead":["Soldier Blade",{}],"Bombpling":["Bomberman '94",{}],"Blixtbas":["Blazing Lazers",{}]};   // skrivs av gen_presets.py
 let presetList = [];
 // Egna ljud sparas i webbläsaren (localStorage), 32 byte per ljud
 const MINE_KEY = "chipstation-mina";
 function mineLoad() { try { return JSON.parse(localStorage.getItem(MINE_KEY) || "[]"); } catch (e) { return []; } }
 function mineStore(list) { try { localStorage.setItem(MINE_KEY, JSON.stringify(list)); } catch (e) { toast("Kunde inte spara i webbläsaren"); } }
 function mineToPresets() {
-  return mineLoad().map((m, j) => ({ name: m.name, cat: CAT_MINE, sound: Uint8Array.from(m.sound), user: true, j }));
+  return mineLoad().map((m, j) => ({ name: m.name, cat: CAT_MINE, sound: Uint8Array.from(m.sound), ext: m.ext, user: true, j }));
 }
 function saveSound() {
   const t = U.sel;
@@ -1224,9 +1226,10 @@ function saveSound() {
   if (!name) return;
   const list = mineLoad();
   const snd = Array.from(mem().slice(tOff(t), tOff(t) + 32));
+  const ext = extGet(t);   // äkta läge, operatorernas envelopes
   const i = list.findIndex(m => m.name === name);
-  if (i >= 0) { if (!confirm(`Det finns redan ett ljud som heter "${name}". Skriva över?`)) return; list[i].sound = snd; }
-  else list.push({ name, sound: snd });
+  if (i >= 0) { if (!confirm(`Det finns redan ett ljud som heter "${name}". Skriva över?`)) return; list[i].sound = snd; list[i].ext = ext; }
+  else list.push({ name, sound: snd, ext });
   mineStore(list); loadPresets(); setTrackName(t, name.slice(0, 11)); U.cat = CAT_MINE; renderAll(); toast(`Sparat under ★ Mina: ${name}`);
 }
 function deleteMine(p) {
@@ -1243,12 +1246,28 @@ function loadPresets() {
   }
   presetList.push(...mineToPresets());
 }
+// Spelljud och egna ljud ställer också in chippets äkta läge. Spårets eget läge sparas undan och kommer tillbaka vid nästa vanliga ljud
+const shortName = n => new TextDecoder().decode(new TextEncoder().encode(n).slice(0, 11));
+const extGet = t => Array.from({ length: 32 - TX.sidModel }, (_, i) => tx(t, TX.sidModel + i));
+const extSet = (t, a) => a.forEach((x, i) => { if (tx(t, TX.sidModel + i) !== x) tx(t, TX.sidModel + i, x); });
+function presetExt(t, p) {
+  U.ext = U.ext || {};
+  if (U.ext[t] && extGet(t).join() === U.ext[t].now) extSet(t, U.ext[t].was);
+  else if (GAMES[curPresetName(t)]) extSet(t, extGet(t).fill(0));
+  delete U.ext[t];
+  const g = !p.user && GAMES[p.name];
+  if (!g && !p.ext) return;
+  const was = extGet(t), nu = p.ext ? p.ext.slice() : was.slice().fill(0);
+  if (g) for (const [k, v] of Object.entries(g[1])) [].concat(v).forEach((x, i) => { nu[TX[k] - TX.sidModel + i] = x; });
+  extSet(t, nu); U.ext[t] = { was, now: nu.join() };
+}
 function applyPreset(t, p) {
   const o = tOff(t);
+  presetExt(t, p);
   mem().set(p.sound, o);
   sync(o, 32);
   const old = trackName(t);
-  if (!old || presetList.some(q => q.name === old)) setTrackName(t, p.name);
+  if (!old || presetList.some(q => shortName(q.name) === old)) setTrackName(t, p.name);
   U.view[t] = null; U.oct[t] = null;
   renderAll();
   audition(t, { note: isDrum(t) ? drumNote(t) : (defaultOct(t) + 1) * 12 + proj(PO.root) + 12, vel: 110 });
@@ -1289,8 +1308,8 @@ function renderPicker(t, chips, cats, pr) {
   const cur = curPresetName(t);
   presetList.filter(p => p.cat === U.cat && fits(p)).sort((a, b) => (a.sound[0] !== ch) - (b.sound[0] !== ch))
     .forEach(p => {
-      const b = el("button", { class: p.name === cur ? "cur" : "", title: CHIPS[p.sound[0]] + (p.user ? " · högerklick = ta bort" : ""), onclick: () => applyPreset(t, p) },
-        p.name, U.allChips ? el("i", {}, CHIP_SHORT[p.sound[0]]) : null);
+      const b = el("button", { class: p.name === cur ? "cur" : "", title: CHIPS[p.sound[0]] + (GAMES[p.name] ? " · i stil med " + GAMES[p.name][0] : "") + (p.user ? " · högerklick = ta bort" : ""), onclick: () => applyPreset(t, p) },
+        p.name, GAMES[p.name] && !p.user ? el("small", { class: "game" }, GAMES[p.name][0]) : null, U.allChips ? el("i", {}, CHIP_SHORT[p.sound[0]]) : null);
       if (p.user) b.addEventListener("contextmenu", e => { e.preventDefault(); deleteMine(p); });
       pr.append(b);
     });
