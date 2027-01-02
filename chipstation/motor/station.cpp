@@ -243,6 +243,73 @@ void Station::setPerf(int mode, bool on) {
   } else if (st.perf == mode) st.perf = 0;
 }
 
+// ---------------- RYTM -> TON ----------------
+// Lager med heltalsförhållanden, t.ex. 4:5:6 slag per takt. Samma förhållanden är ett ackord när de går tillräckligt fort.
+// Varje slag är ett litet korn: en dämpad ton som börjar om. Långsamt hörs det som slag, fort som en ton.
+static const uint8_t RISE_CHORD[7][4] = {{4, 5, 6, 0}, {10, 12, 15, 0}, {2, 3, 4, 0}, {6, 8, 9, 0}, {4, 5, 6, 7}, {5, 6, 7, 0}, {2, 3, 5, 7}};
+static const float RISE_BARS[5] = {0.5f, 1, 2, 4, 8};
+static const uint8_t *riseChord(const Project &p) {
+  const int c = p.gx.riseChord;
+  if (c >= 1 && c <= 7) return RISE_CHORD[c - 1];
+  const int mollSkalor = 1 << 1 | 1 << 3 | 1 << 4 | 1 << 6 | 1 << 7 | 1 << 9;
+  return RISE_CHORD[(mollSkalor >> p.scale) & 1];
+}
+void Station::setRise(bool on) {
+  if (on && !riseOn) {
+    riseT = 0;
+    for (auto &q : riseL) q = {};
+    // börja där takten är, så att slagen ligger rätt mot låten
+    const float pos = st.playing && proj->gx.riseDir != 1 ? ((sub % (SUBS * 16)) + subSamples / subLen()) / (SUBS * 16) : 0;
+    risePh = (uint32_t)(int64_t)(pos * 4294967296.0f);
+  }
+  riseOn = on;
+}
+void Station::riseControl() {
+  const Project &p = *proj;
+  const uint8_t *q = riseChord(p);
+  riseT += CTRL / sr;
+  const float bar = stepLen() * 16 / sr, slow = 1 / bar;
+  const float fast = 440.0f * exp2f((48 + p.root % 12 - 69) / 12.0f) / q[0];
+  float u = riseT / (bar * RISE_BARS[p.gx.riseTime >= 1 && p.gx.riseTime <= 5 ? p.gx.riseTime - 1 : 2]);
+  if (p.gx.riseDir == 2) { u = fmodf(u, 2.0f); if (u > 1) u = 2 - u; }
+  u = u > 1 ? 1 : u;
+  if (p.gx.riseDir == 1) u = 1 - u;
+  const float x = powf(u, 1.3f);
+  float hz = slow * powf(fast / slow, x);
+  // nere i rytmen: dra slagen mot taktens etta
+  if (p.gx.riseDir == 1 && x < 0.02f && st.playing) {
+    const float pos = ((sub % (SUBS * 16)) + subSamples / subLen()) / (SUBS * 16);
+    float d = pos - risePh / 4294967296.0f; d -= roundf(d);
+    hz *= 1 + clampf(d * 4, -0.3f, 0.3f);
+  }
+  riseInc = (uint32_t)(hz / sr * 4294967296.0f);
+  const float tone = p.gx.riseTone ? k01(p.gx.riseTone) : 0.4f;
+  for (int k = 0; k < 4 && q[k]; k++) {
+    const float lh = hz * q[k], d = fminf(0.06f, 0.3f / lh);
+    riseL[k].coef = expf(-1 / (d * sr));
+    riseL[k].inc = (uint32_t)(fminf(fast * q[k] * exp2f(tone * 4), 0.4f * sr) / sr * 4294967296.0f);
+  }
+}
+void Station::riseRender(float &l, float &r, float &s) {
+  riseGain += ((riseOn ? 1.0f : 0.0f) - riseGain) * (riseOn ? 0.004f : 0.00012f);
+  if (!riseOn && riseGain < 0.0005f) { riseGain = 0; return; }
+  const uint8_t *q = riseChord(*proj);
+  static const float PAN[4] = {0, -0.6f, 0.6f, 0};
+  risePh += riseInc;
+  float m = 0, sd = 0;
+  for (int k = 0; k < 4 && q[k]; k++) {
+    RiseLayer &y = riseL[k];
+    const uint32_t lp = risePh * q[k], li = riseInc * q[k];
+    if (lp < li) { y.env = 1; y.att = 0; y.ph = 0; }
+    y.env *= y.coef; y.att += (1 - y.att) * 0.12f; y.ph += y.inc;
+    const float w = gT.sine[y.ph >> 22], g = y.env * y.att * clampf(w * 1.8f, -1, 1);
+    m += g; sd += g * PAN[k];
+  }
+  const float lev = k01(proj->gx.riseLevel ? proj->gx.riseLevel : 90);
+  const float g = lev * lev * 0.42f * riseGain;
+  l += (m - sd) * g; r += (m + sd) * g; s += m * g;
+}
+
 // ---------------- spakar ----------------
 int Station::stickTarget(int i) const {
   const Project &p = *proj;
@@ -677,6 +744,7 @@ void Station::renderBlock(float *o, int n) {
       for (int t = 0; t < TRACKS; t++) if (voice[t].live()) voice[t].control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo);
       if (auVoice.live()) { const int t = auTrack & 7; auVoice.control(p.track[t].sound, p.tx[t], p, sr, mods[t], mdLfo); }
       perfT += CTRL / sr;
+      if (riseOn || riseGain > 0) riseControl();
     }
     ctrlLeft--;
     gateSm += (gateTarget - gateSm) * 0.02f;
@@ -725,6 +793,7 @@ void Station::renderBlock(float *o, int n) {
       l += z; r += z; rs += z * 0.5f;
     }
     (void)riser;
+    if (riseOn || riseGain > 0) { float z = 0; riseRender(l, r, z); rs += z * 0.4f; ds += z * 0.25f; }
     // eko
     const float eL = dl.read(dSamp), eR = dr.read(dSamp);
     if (dMode == 1) { dl.write(ds + eL * dFb * 0.97f); dr.write(ds * 0.9f + eR * dFb * 0.97f); }

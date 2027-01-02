@@ -34,3 +34,7 @@ Stanna, Lägg på, Ersätt eller Förläng (till 64 steg, tomma takter klipps). 
 ## Rytm
 
 Polyrytm (k slag jämnt över mönstret med Step.micro), polymeter (valfri längd 1-64) och 16 fyrstegsceller. Allt skrivs som vanliga steg, så motorn och formatet är oförändrade. Se `RY` i template.html.
+
+## RYTM -> TON
+
+`setRise`: 3-4 lager slag i heltalsförhållande (4:5:6 per takt) går från taktens fart till grundtonens frekvens, då är de ett rent stämt ackord. Följer tonart och skala. GlobalExt.rise*. På lådan: SHIFT + HOLD.

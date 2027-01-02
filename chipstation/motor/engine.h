@@ -185,6 +185,7 @@ public:
   void noteOn(int t, int note, int vel, int lockKnob = -1, int lockVal = NO_LOCK);
   void noteOff(int t, int note);
   void setPerf(int mode, bool on);
+  void setRise(bool on);       // RYTM -> TON: en polyrytm som snabbas upp till ett ackord
   void setJoy(int w, float x, float y);
   void loaded();
   void render(int frames);
@@ -207,6 +208,10 @@ private:
   int grabW = 0, grabStart = 0, grabLen = 0, grabFill = 0; float grabPos = 0;
   float tapeLag = 0, revPos = 0;
   float perfT = 0;
+  struct RiseLayer { float env = 0, coef = 0, att = 0; uint32_t ph = 0, inc = 0; };
+  RiseLayer riseL[4]; uint32_t risePh = 0, riseInc = 0; float riseT = 0, riseGain = 0; bool riseOn = false;
+  void riseControl();
+  void riseRender(float &l, float &r, float &s);
   int ctrlLeft = 0;
   uint32_t sub = 0; float subSamples = 0;
   uint32_t trkTick[TRACKS] = {};

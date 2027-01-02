@@ -86,6 +86,10 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 10
 .mt.off .nm { color: var(--faint); }
 .mt .bar { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--c); width: 0; }
 .knobs.small.mixrow { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-top: 10px; }
+.rise { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+#riseBtn { position: relative; overflow: hidden; flex: 1 1 190px; height: 58px; touch-action: none; font-size: 12px; } #riseBtn b, #riseBtn small { position: relative; display: block; } #riseBtn small { color: var(--dim); font-size: 10px; }
+#riseBtn .fill { position: absolute; inset: 0; background: var(--t5); transform-origin: left; transform: scaleX(0); } #riseBtn.on { border-color: var(--t5); background: var(--panel2); color: #fff; } #riseBtn.on b, #riseBtn.on small { color: #fff; text-shadow: 0 0 4px #000, 0 0 2px #000; } @keyframes rise { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.risectl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .risectl .lbl { color: var(--dim); font-size: 11px; } .risectl select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; }
 .perf16 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .perf16 button { height: 58px; font-weight: 700; font-size: 12px; touch-action: none; }
 .perf16 button.on { background: var(--t5); border-color: var(--t5); color: #000; }
@@ -352,6 +356,7 @@ footer { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) m
   <section class="panel">
     <h3>EFFEKTER <span class="spacer"></span><button id="holdBtn" class="small" title="Håll HOLD: effekterna ligger kvar så länge du håller (L)">HOLD</button><button id="lockBtn" class="small" title="Lås HOLD (som SHIFT+HOLD): effekterna ligger kvar tills du trycker igen (Shift+L)">🔒</button></h3>
     <div class="perf16" id="perf16"></div>
+    <div class="rise" id="rise"></div>
     <div class="fx knobs small" id="fx" style="margin-top:10px"></div>
     <h3 style="margin-top:12px">MASTER <span class="spacer"></span><span style="font-weight:400">välj ”Pump” på spåren som ska pumpa av kicken</span></h3>
     <div class="fx knobs small" id="master" style="align-items:center;gap:10px;flex-wrap:wrap"></div>
@@ -449,7 +454,7 @@ const XO = { drive: 83392, fenv: 83400, scene: 83408, xfade: 83532, tx: 83536, g
 // v3: modulering, pump, stereo och chipval per spår (32 byte) och för hela projektet (32 byte). 0 = som förut.
 const TX = { lfo: 0, envA: 12, envD: 13, envDepth: 14, envDest: 15, duck: 16, width: 17, sidModel: 18, mdAms: 19, mdPms: 20, mdSsg: 21, sidMod: 22, real: 23, opDecay: 24, opSus: 28 };
 const LF = { shape: 0, rate: 1, depth: 2, dest: 3, sync: 4, retrig: 5 };
-const GX = { duckSrc: 0, duckRel: 1, limOff: 2, revType: 3, delayMode: 4, mdLfo: 5, width: 6, revPre: 7, loop: 8, loopLen: 24, cueLevel: 25, cueMix: 26 };
+const GX = { duckSrc: 0, duckRel: 1, limOff: 2, revType: 3, delayMode: 4, mdLfo: 5, width: 6, revPre: 7, loop: 8, loopLen: 24, cueLevel: 25, cueMix: 26, riseChord: 27, riseTime: 28, riseDir: 29, riseLevel: 30, riseTone: 31 };
 const LFO_SHAPES = ["Tri", "Sinus", "Såg ↓", "Såg ↑", "Fyrk.", "S&H", "Mjuk"];
 const MOD_DEST = ["Av", "Tonhöjd", "Filter", "Färg", "Rörelse", "Volym", "Panorera", "Resonans", "Smäll", "Drive", "Eko", "Hall", "Spårfilter"];
 const LFO_DIV = ["8 takter", "6 takter", "4 takter", "3 takter", "2 takter", "6/4", "1 takt", "3/4", "1/2", "3/8", "1/4", "3/16", "1/8", "1/16"];
@@ -492,6 +497,7 @@ class CS extends AudioWorkletProcessor {
       case 'on': g.cs_note_on(m.tr, m.n, m.v); break;
       case 'off': g.cs_note_off(m.tr, m.n); break;
       case 'lockOn': g.cs_note_lock(m.tr, m.n, m.v, m.k, m.val); break;
+      case 'rise': g.cs_rise(m.on ? 1 : 0); break;
       case 'perf': g.cs_perf(m.m, m.on ? 1 : 0); break;
       case 'pat': g.cs_pattern(m.p); break;
       case 'song': g.cs_play_song(m.from); break;
@@ -1864,10 +1870,42 @@ function showPerf() {
   $("holdBtn")?.classList.toggle("on", !!U.holdDown || !!U.holdLock);
   const lk = $("lockBtn"); if (lk) { lk.classList.toggle("on", !!U.holdLock); lk.textContent = U.holdLock ? "🔒 låst" : "🔒"; }
 }
+// RYTM -> TON: egen generator, går att köra samtidigt som en av effekterna
+const RISE = [["Auto", "dur/moll"], ["4:5:6", "dur"], ["10:12:15", "moll"], ["2:3:4", "kvint"], ["6:8:9", "sus"], ["4:5:6:7", "sju"], ["5:6:7", "dim"], ["2:3:5:7", "primtal"]];
+const RISE_T = ["½", "1", "2", "4", "8"];
+const riseBars = () => [0.5, 1, 2, 4, 8][(gx(GX.riseTime) || 3) - 1];
+function riseOn() {
+  startAudio(); U.riseDown = true;
+  if (latched() && U.rise) { U.riseDown = false; return riseStop(); }
+  U.rise = true; post({ t: "rise", on: true }); showRise();
+}
+function riseOff() { if (!U.riseDown) return; U.riseDown = false; if (!latched()) riseStop(); }
+function riseStop() { if (U.rise) post({ t: "rise", on: false }); U.rise = false; showRise(); }
+function showRise() {
+  const b = $("riseBtn"); if (!b) return; b.classList.toggle("on", !!U.rise);
+  const f = b.querySelector(".fill"), d = gx(GX.riseDir), sec = riseBars() * 240 / proj(PO.tempo);
+  f.style.animation = U.rise ? `rise ${sec}s linear ${d === 2 ? "infinite alternate" : "1 both"} ${d === 1 ? "reverse" : ""}` : "none";
+}
+function renderRise() {
+  const box = $("rise"); if (!box) return; box.textContent = "";
+  const b = el("button", { id: "riseBtn", title: "Håll: polyrytmen snabbas upp tills den blir ett ackord i låtens tonart (P)" }, el("span", { class: "fill" }), el("b", {}, "RYTM → TON"), el("small", {}, "polyrytm blir ackord · P"));
+  b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); riseOn(); });
+  for (const n of ["pointerup", "pointercancel"]) b.addEventListener(n, riseOff);
+  const seg = (items, cur, set) => el("div", { class: "seg" }, items.map((n, i) => el("button", { class: i === cur ? "on" : "", onclick: () => { set(i); renderRise(); } }, n)));
+  const kn = el("div", { class: "knobs small", style: "display:flex;gap:10px" },
+    makeKnob({ label: "Nivå", color: "var(--accent)", get: () => gx(GX.riseLevel) || 90, set: v => gx(GX.riseLevel, Math.max(1, v)), def: 90 }),
+    makeKnob({ label: "Klang", color: "var(--accent)", get: () => gx(GX.riseTone) || 51, set: v => gx(GX.riseTone, Math.max(1, v)), def: 51 }));
+  box.append(b, el("div", { class: "risectl" },
+    el("select", { title: "Förhållandet mellan rytmerna, och ackordet de blir", onchange: e => gx(GX.riseChord, +e.target.value) }, RISE.map((r, i) => el("option", { value: i, selected: gx(GX.riseChord) === i }, r[0] + " · " + r[1]))),
+    seg(["Upp", "Ner", "Upp och ner"], gx(GX.riseDir), i => gx(GX.riseDir, i)),
+    el("span", { class: "lbl" }, "Takter"), seg(RISE_T, (gx(GX.riseTime) || 3) - 1, i => gx(GX.riseTime, i + 1))), kn);
+  showRise();
+}
 function holdDown() { U.holdDown = true; showPerf(); }
-function holdUp() { U.holdDown = false; if (!U.holdLock && U.perf && !U.perfDown.has(U.perf)) perfStop(); showPerf(); }
+function holdUp() { U.holdDown = false; if (!U.holdLock && U.rise && !U.riseDown) riseStop(); if (!U.holdLock && U.perf && !U.perfDown.has(U.perf)) perfStop(); showPerf(); }
 function holdLockToggle() {
   U.holdLock = !U.holdLock;
+  if (!U.holdLock && !U.holdDown && U.rise && !U.riseDown) riseStop();
   if (!U.holdLock && !U.holdDown && U.perf && !U.perfDown.has(U.perf)) perfStop();
   showPerf(); toast(U.holdLock ? "HOLD låst: effekterna ligger kvar tills du trycker igen" : "HOLD av");
 }
@@ -1917,6 +1955,7 @@ function renderFx() {
 }
 // Master: pump från kicken, limiter, hallens typ, eko-läge och stereobredd
 function renderMaster() {
+  renderRise();
   const box = $("master"); if (!box) return; box.textContent = "";
   const K = (label, f, opts = {}) => box.append(makeKnob({ label, color: "var(--accent)", get: () => gx(f), set: v => gx(f, v), ...opts }));
   const pick = (label, items, f, cls = "") => box.append(el("div", { style: "display:flex;flex-direction:column;gap:4px;align-items:flex-start" },
@@ -2077,6 +2116,7 @@ document.addEventListener("keydown", e => {
   if (U.mode === "perf") {
     if (k === "l") { e.preventDefault(); if (e.shiftKey) holdLockToggle(); else holdDown(); return; }
     if (/^[1-8]$/.test(k)) { holdTrack(+k - 1); return; }
+    if (k === "p") { e.preventDefault(); riseOn(); return; }
     const i = PERF_KEYS.indexOf(k);
     if (i >= 0) { e.preventDefault(); perfOn(i + 1); return; }
     const pz = "zxcvbnm,".indexOf(k);
@@ -2102,6 +2142,7 @@ document.addEventListener("keyup", e => {
   const k = e.key.toLowerCase();
   const i = PERF_KEYS.indexOf(k);
   if (U.mode === "perf" && i >= 0) perfOff(i + 1);
+  if (k === "p") riseOff();
   if (k === "l" && U.holdDown) holdUp();
   if (U.mode === "perf" && /^[1-8]$/.test(k)) releaseTrack(+k - 1);
   if (held.has(k)) { if (U.mode === "sound") svKey(held.get(k), false); else post({ t: "off", tr: U.sel, n: held.get(k) }); held.delete(k); }

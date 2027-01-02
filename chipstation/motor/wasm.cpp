@@ -49,6 +49,7 @@ EXPORT(cs_rec_skip) void cs_rec_skip(int t, int s) { gSt.recSkip(t, s); }
 EXPORT(cs_note_lock) void cs_note_lock(int t, int n, int v, int k, int val) { gSt.noteOn(t, n, v, k, val); }
 EXPORT(cs_note_off) void cs_note_off(int t, int n) { gSt.noteOff(t, n); }
 EXPORT(cs_perf) void cs_perf(int m, int on) { gSt.setPerf(m, on != 0); }
+EXPORT(cs_rise) void cs_rise(int on) { gSt.setRise(on != 0); }
 EXPORT(cs_pattern) void cs_pattern(int p) { gSt.setPattern(p); }
 EXPORT(cs_play_song) void cs_play_song(int from) { gSt.playSong(from); }
 EXPORT(cs_arr_rec) void cs_arr_rec(int on) { gSt.arrRec(on != 0); }

@@ -87,7 +87,10 @@ struct GlobalExt {
   uint8_t loopLen;              // 0 = 16 steg
   uint8_t cueLevel;             // hörlurarna, 0 = standard
   uint8_t cueMix;               // hur mycket av mixen i hörlurarna, 0 = hälften
-  uint8_t reserved[5];
+  uint8_t riseChord;            // RYTM -> TON: 0 = dur eller moll efter skalan, 1-7 = RISE_CHORD
+  uint8_t riseTime;             // 0 = 2 takter, 1-5 = halv, 1, 2, 4, 8 takter
+  uint8_t riseDir;              // 0 upp, 1 ner, 2 fram och tillbaka
+  uint8_t riseLevel, riseTone;  // 0 = standard
 };
 static_assert(sizeof(GlobalExt) == 32, "GlobalExt");
 
