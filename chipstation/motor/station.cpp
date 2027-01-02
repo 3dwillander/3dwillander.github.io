@@ -350,6 +350,7 @@ void Station::fire() {
       if (at < 0) at = 0;
       if (at >= loopT) at = loopT - 1;
       if (at != lt) continue;
+      if (skipLeft[t] && skipStep[t] == s) { skipLeft[t] = 0; continue; }
       if (t == (p.gx.duckSrc & 7)) duckT = 0;     // sidokedjan går även när spåret är tyst
       if (tr.mute) continue;
       if (solo && !((solo >> t) & 1)) continue;
@@ -362,6 +363,7 @@ void Station::fire() {
       } else { trigger(t, stp, tps); ratchetLeft[t] = 0; }
     }
     st.pos[t] = (uint8_t)(lt / tps);
+    if (skipLeft[t]) skipLeft[t]--;
     trkTick[t]++;
   }
 }
@@ -495,6 +497,7 @@ void Station::render(int frames) {
     st.note[t] = voice[t].active ? (uint8_t)voice[t].baseNote : 0;
   }
   auVoice.peak *= 0.6f;
+  st.frac = st.playing && trkTick[0] ? (uint8_t)(((trkTick[0] - 1) % 24 + fminf(0.99f, subSamples / subLen())) * 10) : 0;
   st.tempo = proj->tempo;
   st.songLen = proj->songLen;
   uint8_t m = 0;

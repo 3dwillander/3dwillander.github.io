@@ -118,7 +118,7 @@ static_assert(__builtin_offsetof(Project, tx) == 83536, "tx");
 struct Status {
   uint8_t playing, arrRec, pattern, queued, songPos, perf, tempo, bar;
   uint16_t step;
-  uint8_t song, songBar, songLen, pad;
+  uint8_t song, songBar, songLen, frac;   // frac: läget i steget, tiondels tick (0-239, 24 tick = två steg)
   uint8_t pos[TRACKS], level[TRACKS], note[TRACKS];
   uint8_t mutes, solo;
 };

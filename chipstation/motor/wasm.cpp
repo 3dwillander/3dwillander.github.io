@@ -44,6 +44,7 @@ EXPORT(cs_loaded) void cs_loaded() { gSt.loaded(); }
 EXPORT(cs_render) float *cs_render(int n) { gSt.render(n < 1 ? 1 : n); return gSt.out; }
 EXPORT(cs_play) void cs_play(int on) { if (on) gSt.play(); else gSt.stop(); }
 EXPORT(cs_note_on) void cs_note_on(int t, int n, int v) { gSt.noteOn(t, n, v); }
+EXPORT(cs_rec_skip) void cs_rec_skip(int t, int s) { gSt.recSkip(t, s); }
 EXPORT(cs_note_lock) void cs_note_lock(int t, int n, int v, int k, int val) { gSt.noteOn(t, n, v, k, val); }
 EXPORT(cs_note_off) void cs_note_off(int t, int n) { gSt.noteOff(t, n); }
 EXPORT(cs_perf) void cs_perf(int m, int on) { gSt.setPerf(m, on != 0); }

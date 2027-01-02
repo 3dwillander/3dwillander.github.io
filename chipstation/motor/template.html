@@ -113,6 +113,9 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 10
 #gridPanel { display: flex; flex-direction: column; min-width: 0; }
 .tools { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 8px; }
 .tools .lbl { color: var(--dim); font-size: 11px; margin-left: 4px; }
+.qbox { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.qbox button, .qbox select { padding: 3px 7px; } .qbox select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.qbox #qRec.on { border-color: var(--c); color: var(--c); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; padding: 3px 7px; background: var(--panel2); }
 .seg button.on { background: var(--c, var(--accent)); color: #000; }
@@ -484,6 +487,7 @@ class CS extends AudioWorkletProcessor {
       case 'song': g.cs_play_song(m.from); break;
       case 'arr': g.cs_arr_rec(m.on ? 1 : 0); break;
       case 'mute': g.cs_mute(m.tr, m.on ? 1 : 0); break;
+      case 'skip': g.cs_rec_skip(m.tr, m.s); break;
       case 'solo': g.cs_solo(m.mask); break;
       case 'joy': g.cs_joy(m.w, m.x, m.y); break;
       case 'joyT': g.cs_joy_track(m.tr); break;
@@ -513,7 +517,7 @@ class CS extends AudioWorkletProcessor {
       for (let i = 0; i < 256 && i < n; i++) sc[i] = (o[2 * i] + o[2 * i + 1]) * 0.5;
       const st = new Uint8Array(g.memory.buffer, g.cs_status(), g.cs_status_size()).slice();
       const song = new Uint8Array(g.memory.buffer, this.P + g.cs_off(2), 256).slice();
-      this.port.postMessage({ st, sc, song }, [st.buffer, sc.buffer, song.buffer]);
+      this.port.postMessage({ st, sc, song, at: currentTime + n / sampleRate }, [st.buffer, sc.buffer, song.buffer]);
     }
     return true;
   }
@@ -925,7 +929,7 @@ function drawGrid() {
     if (!x.note) continue;
     const r = rowOf(x);
     if (r < 0) continue;
-    const y = G_.top + r * G_.rh, px = G_.left + s * G_.cw + 1;
+    const y = G_.top + r * G_.rh, px = G_.left + (s + x.micro / 12) * G_.cw + 1;      // tonen ritas där den spelas
     const off = !gridDrum && !gridSamples && (gridRows[r] !== x.note || !inScale(x.note));
     if (gridDrum && !gridSamples) {
       const h = Math.max(6, (G_.rh - 6) * x.vel / 127);
@@ -1040,6 +1044,11 @@ function renderTools() {
     el("button", { onclick: randomize, title: "Slumpa toner i skalan" }, "🎲 Slump"),
     el("button", { onclick: mutate, title: "Ändra lite i det som finns" }, "Mutera"),
     el("button", { onclick: euclid, title: "Jämnt utspridda slag" }, "Euklid"),
+    el("span", { class: "qbox" },
+      el("button", { id: "qGo", onclick: () => quantize(false), title: "Dra spårets toner i mönstret till rutnätet (Skift+Q)" }, "Quantize"),
+      el("button", { onclick: () => quantize(true), title: "Quantize på alla åtta spår i mönstret" }, "Alla"),
+      qSel("grid", QGRID.map(q => q[0]), "Rutnät"), qSel("str", QSTR.map(v => v + " %"), "Styrka: hur nära rutnätet tonerna dras"),
+      el("button", { id: "qRec", class: Q.rec ? "on" : "", onclick: () => { Q.rec = !Q.rec; qStore(); renderTools(); toast(Q.rec ? "Inspelning läggs på rutnätet" : "Inspelning behåller din exakta tajming"); }, title: "På: det du spelar in läggs på rutnätet. Av: din egen tajming sparas" }, Q.rec ? "Vid REC ✓" : "Vid REC")),
     el("button", { onclick: () => rotate(-1), title: "Flytta vänster" }, "◀"),
     el("button", { onclick: () => rotate(1), title: "Flytta höger" }, "▶"),
     el("button", { onclick: doubleClip, title: "Dubbla längden och kopiera" }, "×2"),
@@ -1113,6 +1122,56 @@ function mutate() {
   }
   syncClip(t, c); renderAll(); toast(changed ? "Muterat" : "Inget att mutera");
 }
+// ---- Quantize ----
+// Räknas i tolftedels steg, samma mått som stegens Tajming. Rutnätet i sextondelar * 12
+const QGRID = [["1/4", 48], ["1/8", 24], ["1/8 triol", 16], ["1/16", 12], ["1/16 triol", 8]], QSTR = [25, 50, 75, 100];
+const Q = Object.assign({ grid: 3, str: 3, rec: true }, (() => { try { return JSON.parse(localStorage.getItem("chipstation-q")) || {}; } catch (e) { return {}; } })());
+function qStore() { try { localStorage.setItem("chipstation-q", JSON.stringify(Q)); } catch (e) {} }
+const qSel = (k, names, title) => el("select", { title, onchange: e => { Q[k] = +e.target.value; qStore(); } }, names.map((n, i) => el("option", { value: i, selected: i === Q[k] }, n)));
+const qTriplet = () => Q.grid === 2 || Q.grid === 4;
+const qSwing = () => Math.max(0, proj(PO.swing) - 50) * 12 / 50;            // så mycket senare spelas vartannat steg
+function qGrid(rate) { const g = QGRID[Q.grid][1]; return rate === 0 ? g / 2 : rate === 2 ? g * 2 : g; }
+// Tid (tolftedels steg) -> steg + Tajming. Strax före ettan hör till sista steget, annars tappas den
+function qPlace(T, n, sw) {
+  const full = n * 12; T = ((Math.round(T) % full) + full) % full;
+  let s = Math.round(T / 12), m = Math.round(T - s * 12 - (s & 1 ? sw : 0));
+  if (s >= n) { s = n - 1; m = Math.round(T - s * 12 - (s & 1 ? sw : 0)); }
+  if (s === 0 && m < 0) m = 0;
+  return { s, m: clamp(m, -11, 11) };
+}
+function quantize(all) {
+  const c = U.pat, str = QSTR[Q.str] / 100; let moved = 0, gone = 0, notes = 0;
+  for (const t of all ? [...Array(TRACKS).keys()] : [U.sel]) {
+    const n = clipLen(t, c), g = qGrid(clipRate(t, c)), sw = qTriplet() ? qSwing() : 0, list = [], out = new Map(); let ch = 0;
+    for (let s = 0; s < n; s++) {
+      const x = stepGet(t, c, s); if (!x.note) continue; notes++;
+      const T = s * 12 + x.micro + (s & 1 ? sw : 0), to = Math.round(T / g) * g, left = Math.trunc((T - to) * (1 - str));
+      const p = qPlace(to + left, n, sw); list.push({ x, from: s, ...p, d: Math.abs(T - to) });
+    }
+    // Ett spår spelar en ton i taget: hamnar två på samma steg får den som låg närmast vara kvar
+    list.sort((a, b) => a.d - b.d || b.x.vel - a.x.vel);
+    for (const q of list) {
+      if (out.has(q.s)) { gone++; ch++; continue; }
+      if (q.s !== q.from || q.m !== q.x.micro) { moved++; ch++; }
+      out.set(q.s, { ...q.x, micro: q.m, lock: q.x.lock.slice() });
+    }
+    if (!ch) continue;
+    for (let s = 0; s < n; s++) stepPut(t, c, s, out.get(s) || blankStep(), true);
+    syncClip(t, c); if (t === U.sel) U.selStep = -1;
+  }
+  renderAll();
+  toast(!notes ? "Inga toner att quantiza" : !moved && !gone ? "Allt låg redan på " + QGRID[Q.grid][0] : `Quantize ${QGRID[Q.grid][0]}, ${QSTR[Q.str]} %: ${moved} flyttade` + (gone ? `, ${gone} krockade och togs bort (↶ ångrar)` : ""));
+}
+// Hur många ms sedan statusläget det du HÖR just nu ligger. Ljudet når örat senare än det räknas ut (mest med Bluetooth)
+function heardSince() {
+  const now = performance.now(); let lat = ctx.outputLatency || ctx.baseLatency || 0;
+  if (!(lat >= 0 && lat < 0.6)) lat = 0;
+  try {
+    const o = ctx.getOutputTimestamp(), h = o.contextTime + (now - o.performanceTime) / 1000;
+    if (o.contextTime > 0 && o.performanceTime > 0 && U.statusCtx && h <= ctx.currentTime + 0.05 && h > ctx.currentTime - 0.6) return (h - U.statusCtx) * 1000;
+  } catch (e) {}
+  return now - U.statusAt - lat * 1000;
+}
 function euclid() {
   const t = U.sel, c = U.pat, n = clipLen(t, c);
   const k = parseInt(prompt(`Hur många slag på ${n} steg?`, Math.max(3, Math.round(n * 5 / 16))), 10);
@@ -1164,7 +1223,7 @@ function renderInspector() {
     range("Längd", 1, 64, x.len, v => x.len = v, v => (v / 4).toFixed(2).replace(/\.?0+$/, "") + " steg"),
     range("Chans", 1, 100, x.prob, v => x.prob = v, v => v + "%"),
     range("Ratchet", 1, 4, (x.flags & 7) + 1, v => x.flags = (x.flags & ~7) | (v - 1), v => v + "×"),
-    range("Tajming", -5, 5, x.micro, v => x.micro = v, v => (v > 0 ? "+" : "") + v),
+    range("Tajming", -11, 11, x.micro, v => x.micro = v, v => (v > 0 ? "+" : "") + v),
     el("button", { class: x.flags & 0x10 ? "on" : "", onclick: e => { x.flags ^= 0x10; e.target.classList.toggle("on"); put(); } }, "Glid"),
     el("button", { class: x.flags & 0x20 ? "on" : "", onclick: e => { x.flags ^= 0x20; e.target.classList.toggle("on"); put(); } }, "Accent"),
     el("span", { class: "lbl", style: "color:var(--dim);font-size:11px" }, "Lås:"),
@@ -1775,9 +1834,9 @@ function renderAll() {
 function onStatus(m) {
   const b = m.st;
   const st = { playing: b[0], arrRec: b[1], pattern: b[2], queued: b[3], songPos: b[4], perf: b[5], tempo: b[6], bar: b[7], step: b[8] | (b[9] << 8),
-    song: b[10], songBar: b[11], songLen: b[12], pos: Array.from(b.slice(14, 22)), level: Array.from(b.slice(22, 30)), note: Array.from(b.slice(30, 38)), mutes: b[38] };
+    song: b[10], songBar: b[11], songLen: b[12], frac: b[13] / 10, pos: Array.from(b.slice(14, 22)), level: Array.from(b.slice(22, 30)), note: Array.from(b.slice(30, 38)), mutes: b[38] };
   const prev = U.status;
-  U.status = st; U.statusAt = performance.now();
+  U.status = st; U.statusAt = performance.now(); U.statusCtx = m.at;
   // spegla det ljudtråden ändrat: mönster, mutes och låten (när den spelas in)
   let patChanged = false, muteChanged = false;
   if (mem()[L.proj + PO.pattern] !== st.pattern) {
@@ -1830,13 +1889,22 @@ function playKey(t, note, vel = 110) {
 }
 function recordNote(t, note, vel, lock = 255) {
   const st = U.status; if (!st) return;
-  const c = st.pattern;
-  const n = clipLen(t, c);
+  const c = st.pattern, n = clipLen(t, c), R = clipRate(t, c), tps = R === 0 ? 24 : R === 2 ? 6 : 12;
   const stepMs = 60000 / (proj(PO.tempo) * 4) * (clipRate(t, c) === 0 ? 2 : clipRate(t, c) === 2 ? 0.5 : 1);
-  const since = performance.now() - U.statusAt;
-  const s = (st.pos[t] + Math.round(since / stepMs)) % n;
+  // läget i mönstret just när du spelade, i tolftedels steg
+  let T = ((st.pos[t] + (st.frac % tps) / tps + heardSince() / stepMs) % n + n) % n * 12;
+  const sw = qSwing();
+  if (Q.rec) { const g = qGrid(R), tr = qTriplet(); T = Math.round((tr ? T : T - (Math.floor(T / 12) & 1 ? sw : 0)) / g) * g; T = qPlace(T, n, tr ? sw : 0); }
+  else {
+    // fritt: närmaste steg så som det faktiskt spelas, med swing
+    let b = null; for (let k = Math.floor(T / 12) - 1; k <= Math.floor(T / 12) + 1; k++) { const s2 = ((k % n) + n) % n, d = T - k * 12 - (s2 & 1 ? sw : 0); if (!b || Math.abs(d) < Math.abs(b.d)) b = { k, s: s2, d }; }
+    T = { s: b.s, m: Math.round(b.d) };
+    if (T.s === 0 && T.m < 0) { if (stepGet(t, c, n - 1).note) T.m = 0; else T = { s: n - 1, m: clamp(12 + T.m - ((n - 1) & 1 ? Math.round(sw) : 0), -11, 11) }; }
+  }
+  const s = T.s;
   const x = blankStep(); x.note = note; x.vel = vel; x.len = isDrum(t) ? 2 : defaultLen(t);
   if (lock !== 255) x.lock[0] = lock;
+  x.micro = T.m; post({ t: "skip", tr: t, s });                  // du hörde den nyss: spela den först nästa varv
   UN.key = "take" + UN.take; stepPut(t, c, s, x); UN.key = null;     // en hel inspelning ångras i ett steg
   if (c === U.pat && t === U.sel) { if (!isDrum(t) && !gridRows.includes(note)) renderGrid(); else drawGrid(); }
 }
@@ -1858,6 +1926,7 @@ document.addEventListener("keydown", e => {
   }
   if (U.mode === "sound" && /^[1-8]$/.test(k)) { selectTrack(+k - 1); return; }
   if (/^[1-8]$/.test(k)) { choosePattern(+k - 1 + (e.shiftKey ? 8 : 0)); return; }
+  if (e.shiftKey && U.mode === "step" && k === "q") { e.preventDefault(); quantize(false); return; }
   if (e.shiftKey && U.mode === "step" && (k === "arrowup" || k === "arrowdown")) { e.preventDefault(); transpose(k === "arrowup" ? 1 : -1); return; }
   if (k === "arrowup" || k === "arrowdown") { e.preventDefault(); selectTrack((U.sel + (k === "arrowup" ? 7 : 1)) % 8); return; }
   if (k in PIANO) {

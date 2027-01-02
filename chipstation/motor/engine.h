@@ -210,6 +210,7 @@ private:
   int ctrlLeft = 0;
   uint32_t sub = 0; float subSamples = 0;
   uint32_t trkTick[TRACKS] = {};
+  uint8_t skipStep[TRACKS] = {}, skipLeft[TRACKS] = {};   // nyss inspelad ton: spela den inte en gång till direkt
   int32_t gateLeft[TRACKS] = {};
   uint8_t ratchetLeft[TRACKS] = {}, ratchetEvery[TRACKS] = {}, ratchetCount[TRACKS] = {};
   const Step *ratchetStep[TRACKS] = {};
@@ -233,6 +234,9 @@ private:
   float subLen() const { return stepLen() / SUBS; }
   uint32_t rnd() { rng = rng * 1664525u + 1013904223u; return rng; }
   int ticksPerStep(int t) const;
+ public:
+  void recSkip(int t, int s) { t &= 7; skipStep[t] = (uint8_t)s; skipLeft[t] = (uint8_t)(ticksPerStep(t) * 3); }
+ private:
   int stickTarget(int i) const;
   float stick(int target, int track) const;
   float sc(int base, int idx) const;

@@ -22,3 +22,7 @@ Kategorin "Spel" skrivs av `gen_presets.py` (72 ljud i stil med kända spel). In
 ## Arbetsminne för ljud
 
 Varje spår minns hur man lämnade varje ljud (32 byte ljud + TrackExt 18-31) tills sidan stängs eller en annan låt öppnas. Samma sak ska göras på Teensyn: i RAM tills den stängs av. Se `SND` i template.html.
+
+## Quantize
+
+Räknas i tolftedels steg (Step.micro). Inspelning på rutnätet eller fritt, utifrån det man hör (ljudets fördröjning dras bort). Quantize i efterhand med styrka 25-100 %, rakt eller triol. `cs_rec_skip` hindrar att en nyss inspelad ton spelas dubbelt. På Teensyn är fördröjningen nästan noll och läget finns direkt i motorn.
