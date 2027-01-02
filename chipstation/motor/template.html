@@ -118,12 +118,12 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 10
 .qbox .lbl { align-self: center; }
 #ryBtn.on { background: var(--c); border-color: var(--c); color: #000; }
 #rytm { display: flex; gap: 14px; margin: 4px 0 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #101017; } #rytm.hidden { display: none; }
-#ryCv { width: 300px; aspect-ratio: 1; flex: none; cursor: pointer; } #ryCtl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+#ryCv { width: 300px; height: 300px; align-self: flex-start; flex: none; cursor: pointer; } #ryCtl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .ryrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .ryrow h4 { width: 100%; margin: 0; font-size: 12px; color: var(--dim); } .ryrow .seg button { padding: 5px 8px; }
 .rynum b { min-width: 30px; text-align: center; align-self: center; } .rymeet { color: var(--dim); font-size: 11px; }
 .rybeats, .rycells { display: grid; gap: 4px; width: 100%; grid-template-columns: repeat(8, 1fr); } .rybeats button, .rycells button { padding: 6px 2px; min-width: 0; } .rybeats { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .rybeats button.on, .rycells button.on { background: var(--panel2); border-color: var(--c); } .ryic { display: flex; gap: 2px; justify-content: center; } .ryic i { width: 5px; height: 12px; border-radius: 2px; background: #33334a; } .ryic i.h { background: var(--c); }
-@media (max-width: 760px) { #rytm { flex-direction: column; align-items: center; } #ryCtl { width: 100%; } }
+@media (max-width: 760px) { #rytm { flex-direction: column; align-items: center; } #ryCv { align-self: center; } #ryCtl { width: 100%; } }
 .qbox #qRec.on { background: var(--c); border-color: var(--c); color: #000; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; padding: 3px 7px; background: var(--panel2); }
