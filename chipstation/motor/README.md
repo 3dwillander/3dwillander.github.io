@@ -26,3 +26,7 @@ Varje spår minns hur man lämnade varje ljud (32 byte ljud + TrackExt 18-31) ti
 ## Quantize
 
 Räknas i tolftedels steg (Step.micro). Inspelning på rutnätet eller fritt, utifrån det man hör (ljudets fördröjning dras bort). Quantize i efterhand med styrka 25-100 %, rakt eller triol. `cs_rec_skip` hindrar att en nyss inspelad ton spelas dubbelt. På Teensyn är fördröjningen nästan noll och läget finns direkt i motorn.
+
+## Inspelning vid mönstrets slut
+
+Stanna, Lägg på, Ersätt eller Förläng (till 64 steg, tomma takter klipps). Se `RC` i template.html. `cs_anchor` låter ett spår få ny längd mitt i låten utan att hoppa. På lådan: SHIFT + REC byter läge.

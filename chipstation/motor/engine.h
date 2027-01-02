@@ -235,6 +235,12 @@ private:
   uint32_t rnd() { rng = rng * 1664525u + 1013904223u; return rng; }
   int ticksPerStep(int t) const;
  public:
+  // Innan ett mönster får ny längd: räkna om spårets klocka så att det fortsätter där det är
+  void anchorClip(int t) {
+    t &= 7; const Track &tr = proj->track[t]; if (tr.clip >= CLIPS) return;
+    const int n = tr.clips[tr.clip].length, len = n ? (n > STEPS ? STEPS : n) : 16;
+    trkTick[t] %= (uint32_t)(len * ticksPerStep(t));
+  }
   void recSkip(int t, int s) { t &= 7; skipStep[t] = (uint8_t)s; skipLeft[t] = (uint8_t)(ticksPerStep(t) * 3); }
  private:
   int stickTarget(int i) const;
