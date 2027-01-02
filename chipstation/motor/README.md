@@ -38,3 +38,7 @@ Polyrytm (k slag jämnt över mönstret med Step.micro), polymeter (valfri läng
 ## RYTM -> TON
 
 `setRise`: 3-4 lager slag i heltalsförhållande (4:5:6 per takt) går från taktens fart till grundtonens frekvens, då är de ett rent stämt ackord. Följer tonart och skala. GlobalExt.rise*. På lådan: SHIFT + HOLD.
+
+## Sex 6581
+
+`sidModel` 3-8: filterkurvor från sex riktiga chip, avlästa ur en video av tubesockor (ungefärliga, 17 punkter). Resonansen är samma som vår 6581, den mättes inte.

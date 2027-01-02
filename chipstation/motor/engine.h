@@ -105,7 +105,7 @@ struct Voice {
   // uträknat per kontrollblock
   float inc[4] = {}, incE = 0, duty = 0.5f, toneF = 0, gain = 1;
   float noiseRate = 0; bool noiseShort = false;
-  float fg = 0, fk = 1, fa1 = 1, kres = 0, kdrv = 0; int fmode = 0; bool sidFilt = false, sid6581 = false;
+  float fg = 0, fk = 1, fa1 = 1, kres = 0, kdrv = 0; int fmode = 0; bool sidFilt = false, sid6581 = false; uint8_t sidCurve = 0;
   float fmIndex = 0, wtPos = 0, wtLevel = 0, opLvl[3] = {1, 1, 1}, mdAmp = 1, ymMix = 0;
   float attackRate = 1, decayCoef = 0, releaseCoef = 0, sustain = 0;
   float smpRate = 0, paLpCoef = 0, paLedG = 0;

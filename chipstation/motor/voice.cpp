@@ -196,6 +196,14 @@ void Voice::noteOn(const Sound &s, int n, float velocity, bool acc, bool slide, 
   }
 }
 
+// Brytfrekvens (Hz) för sex riktiga 6581, 17 punkter över filterregistret. Avläst ur tubesockors mätning.
+static const uint16_t SID_CURVE[6][17] = {
+  {266, 272, 283, 299, 318, 426, 728, 1458, 2244, 3882, 6025, 8798, 11561, 14000, 14000, 14000, 14000},
+  {371, 383, 422, 541, 778, 1563, 3045, 5419, 7442, 10659, 14000, 14000, 14000, 14000, 14000, 14000, 14000},
+  {323, 360, 465, 797, 1393, 2741, 4701, 7347, 9500, 12760, 14000, 14000, 14000, 14000, 14000, 14000, 14000},
+  {348, 405, 586, 1103, 1831, 3540, 5623, 8429, 10220, 13090, 14000, 14000, 14000, 14000, 14000, 14000, 14000},
+  {504, 592, 850, 1643, 2979, 5362, 8734, 13234, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000},
+  {515, 807, 1443, 2804, 4577, 7335, 10427, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000}};
 void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float sr, const Mods &m, float mdLfo) {
   const float dtB = CTRL / sr; sr2 = sr * 0.5f;
   tSinceOn += dtB;
@@ -298,7 +306,7 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
       duty = 0.5f - 0.45f * motion * (0.5f + 0.5f * lfo);
       cutoff = clamp01(tone + punch * 0.8f * drop + motion * 0.15f * lfo + m.cutoff);
       if (!fmode) fmode = F_LP;
-      sidFilt = fmode <= F_HP && x.sidModel; sid6581 = x.sidModel == 1;
+      sidFilt = fmode <= F_HP && x.sidModel; sid6581 = x.sidModel && x.sidModel != 2; sidCurve = x.sidModel >= 3 && x.sidModel <= 8 ? x.sidModel - 2 : 0;
       const float hz = noteHz(pitch);
       inc[0] = hzInc(hz);
       const int mode = x.sidMod;
@@ -458,6 +466,10 @@ void Voice::control(const Sound &s, const TrackExt &x, const Project &p, float s
       // SID-filtret: 6581 har en böjd kurva, svagare resonans och mättar. 8580 är rent och linjärt.
       const float c = cutoff;
       float fc = sid6581 ? 150.0f + 24.0f * powf(600.0f, c) : 30.0f * powf(600.0f, c);
+      if (sidCurve) {
+        const uint16_t *q = SID_CURVE[sidCurve - 1]; const float p = c * 16; const int i = p >= 16 ? 15 : (int)p;
+        fc = q[i] * powf((float)q[i + 1] / q[i], p - i);
+      }
       fc = fminf(fc, 0.42f * sr);
       fg = tanf(PI * fc / sr);
       const float r = clamp01(k01(s.reso) + m.reso);

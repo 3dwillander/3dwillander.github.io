@@ -66,7 +66,7 @@ struct TrackExt {
   uint8_t envAttack, envDecay; int8_t envDepth; uint8_t envDest;   // 16
   uint8_t duck;                 // hur mycket spåret pumpar av kicken
   uint8_t width;                // stereobredd
-  uint8_t sidModel;             // 0 = som förut, 1 = 6581, 2 = 8580
+  uint8_t sidModel;             // 0 = som förut, 1 = 6581, 2 = 8580, 3-8 = sex uppmätta 6581 (mörk till ljus)
   uint8_t mdAms, mdPms, mdSsg;  // YM2612: LFO till volym/tonhöjd, SSG-EG
   uint8_t sidMod;               // 0 ring, 1 sync, 2 ring + sync
   uint8_t real;                 // 1 = som originalchippet (NES, Game Boy, SID, Mega Drive FM, OPL)

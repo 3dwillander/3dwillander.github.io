@@ -2478,6 +2478,15 @@ function filterState(t) {
   const cut = ch === 4 ? knob(t, 0) : sound(t, SO.cutoff);
   return { ch, mode, cut, reso: sound(t, SO.reso) };
 }
+// Sex riktiga 6581 med olika filter, mörk till ljus. Samma kurvor som SID_CURVE i voice.cpp
+const SID_REAL = [["1185", "mörkast"], ["R4AR", "mörk, mjuk"], ["3085", "mellan"], ["1285", "mellan, öppen"], ["4982", "ljus"], ["R3 4585", "ljusast"]];
+const SID_CURVE = [[266, 272, 283, 299, 318, 426, 728, 1458, 2244, 3882, 6025, 8798, 11561, 14000, 14000, 14000, 14000], [371, 383, 422, 541, 778, 1563, 3045, 5419, 7442, 10659, 14000, 14000, 14000, 14000, 14000, 14000, 14000], [323, 360, 465, 797, 1393, 2741, 4701, 7347, 9500, 12760, 14000, 14000, 14000, 14000, 14000, 14000, 14000], [348, 405, 586, 1103, 1831, 3540, 5623, 8429, 10220, 13090, 14000, 14000, 14000, 14000, 14000, 14000, 14000], [504, 592, 850, 1643, 2979, 5362, 8734, 13234, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000], [515, 807, 1443, 2804, 4577, 7335, 10427, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000, 14000]];
+function filterHz(t, cut) {
+  const m = sound(t, SO.chip) === 4 && filterState(t).mode < 4 ? tx(t, TX.sidModel) : 0, c = cut / 127;
+  if (m === 1) return 150 + 24 * Math.pow(600, c);
+  if (m < 3 || m > 8) return 30 * Math.pow(600, c);
+  const q = SID_CURVE[m - 3], p = c * 16, i = Math.min(15, Math.floor(p)); return q[i] * Math.pow(q[i + 1] / q[i], p - i);
+}
 function drawFilter() {
   const c = $("svFilt"); if (!c || U.mode !== "sound") return;
   const t = U.sel, { g, w, h, d } = canvasCtx(c), f = filterState(t);
@@ -2487,7 +2496,7 @@ function drawFilter() {
   for (const hz of [50, 100, 500, 1000, 5000, 10000]) { const x = fx(hz); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(hz >= 1000 ? hz / 1000 + "k" : hz, x + 2 * d, h - 3 * d); }
   const dbY = db => h * 0.3 - db / 36 * h * 0.6;
   g.beginPath(); g.moveTo(0, dbY(0)); g.lineTo(w, dbY(0)); g.stroke();
-  const ms = f.mode >= 4, fc = 30 * Math.pow(600, f.cut / 127);
+  const ms = f.mode >= 4, fc = filterHz(t, f.cut);
   const k = ms ? Math.max(0.03, 2.05 - (0.02 + 2.2 * Math.pow(f.reso / 127, 0.7))) : 2 - 1.95 * f.reso / 127;
   const shape = ms ? (f.mode === 4 ? 1 : 3) : f.mode;
   g.strokeStyle = f.mode ? tcHex(t) : "#4a4a5e"; g.lineWidth = 2 * d; g.beginPath();
@@ -2631,6 +2640,9 @@ function svChipSection(t, ch, box) {
     info("Kombinationerna fungerar som i chippet: vågornas bitar läggs ihop med AND, så de blir tunnare och skitigare än var för sig.");
     box.append(el("div", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Chip"));
     svButtons(box, "sv-row", ["Standard", "6581 (gamla C64)", "8580 (nya C64)"], i => tx(t, TX.sidModel) === i, i => tx(t, TX.sidModel, i));
+    box.append(el("div", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Riktiga 6581: samma chip, sex olika filter"));
+    svButtons(box, "sv-row", SID_REAL.map(q => q[0] + " · " + q[1]), i => tx(t, TX.sidModel) === i + 3, i => tx(t, TX.sidModel, i + 3));
+    if (tx(t, TX.sidModel) >= 3) info("Filtret ligger nästan stilla längst ner, rusar sedan upp och är helt öppet vid 14 kHz. Byt exemplar medan du spelar för att höra skillnaden.");
     box.append(el("div", { class: "lbl", style: "font-size:11px;color:var(--dim)" }, "Ring-vredet styr"));
     svButtons(box, "sv-row", ["Ringmodulering", "Hard sync", "Ring + sync"], i => tx(t, TX.sidMod) === i, i => tx(t, TX.sidMod, i));
     if (tx(t, TX.sidMod)) info("Sync: tonen börjar om varje varv på grundtonen. Ring drar upp den, Smäll gör ett svep vid varje ton och Rörelse sveper med LFO:n.");
