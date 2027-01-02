@@ -1206,7 +1206,7 @@ const ryR = (t, R) => R * (1 - t * 0.108);
 function ryDraw() {
   RY.raf = 0; if (!RY.open || U.mode !== "step") return;
   const cv = $("ryCv"), W = cv.clientWidth, dpr = window.devicePixelRatio || 1; RY.raf = requestAnimationFrame(ryDraw); if (!W || document.hidden) return;
-  if (cv.width !== Math.round(W * dpr)) cv.width = cv.height = Math.round(W * dpr);
+  if (cv.height !== Math.round(W * dpr)) cv.width = cv.height = Math.round(W * dpr);
   const g = cv.getContext("2d"), c = U.pat, st = U.status, play = st && st.playing && st.pattern === c && ctx, R = W / 2 - 12; g.setTransform(dpr, 0, 0, dpr, W * dpr / 2, W * dpr / 2); g.clearRect(-W, -W, 2 * W, 2 * W);
   for (const t of [...Array(TRACKS).keys()].filter(t => t !== U.sel).concat(U.sel)) {
     const n = clipLen(t, c), hits = ryRead(t, c), sel = t === U.sel, r = ryR(t, R); if (!hits.length && !sel) continue;
